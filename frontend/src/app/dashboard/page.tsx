@@ -15,6 +15,11 @@ import {
   IndianRupee,
   ShieldCheck,
   CheckCircle,
+  Receipt,
+  Package,
+  BookOpen,
+  Wallet,
+  FileSpreadsheet,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -110,14 +115,46 @@ export default function DashboardPage() {
             <span>Refresh</span>
           </button>
           <Link
+            href="/billing?new=true"
+            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-semibold shadow-md shadow-emerald-500/25 hover:-translate-y-0.5 active:scale-95 transition-all duration-200"
+          >
+            <Receipt className="h-3.5 w-3.5" />
+            <span>+ Create GST Bill</span>
+          </Link>
+          <Link
             href="/upload"
             className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-semibold shadow-md shadow-blue-500/25 hover:shadow-lg hover:shadow-blue-500/35 hover:-translate-y-0.5 active:translate-y-0 active:scale-95 transition-all duration-200 group relative overflow-hidden"
           >
             <div className="absolute inset-0 bg-white/20 translate-x-[-100%] group-hover:translate-x-[100%] transition-transform duration-700" />
-            <span>+ Upload Invoices</span>
+            <span>+ Scan Purchase Bill</span>
             <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1 duration-200" />
           </Link>
         </div>
+      </div>
+
+      {/* Business & GST Quick Shortcuts */}
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+        {[
+          { label: "Create GST Bill", sub: "Invoices, Quotes & E-Way", href: "/billing", icon: Receipt, color: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+          { label: "Stock & Inventory", sub: "Products, HSN & Alerts", href: "/inventory", icon: Package, color: "bg-blue-50 text-blue-700 border-blue-200" },
+          { label: "Party Khata", sub: "Collect, Pay & Reminders", href: "/ledgers", icon: BookOpen, color: "bg-indigo-50 text-indigo-700 border-indigo-200" },
+          { label: "Expenses", sub: "Cashbook & GST ITC", href: "/expenses", icon: Wallet, color: "bg-amber-50 text-amber-700 border-amber-200" },
+          { label: "GST Returns", sub: "GSTR-1, 2B, 3B & P&L", href: "/gst-returns", icon: FileSpreadsheet, color: "bg-purple-50 text-purple-700 border-purple-200" },
+        ].map((item) => (
+          <Link
+            key={item.label}
+            href={item.href}
+            className="p-3.5 rounded-2xl bg-white border border-slate-200/90 hover:border-blue-300 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all flex items-center gap-3 group"
+          >
+            <div className={`p-2.5 rounded-xl border ${item.color} group-hover:scale-110 transition-transform`}>
+              <item.icon className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-navy-900 truncate">{item.label}</p>
+              <p className="text-[10px] text-slate-500 truncate">{item.sub}</p>
+            </div>
+          </Link>
+        ))}
       </div>
 
       {/* KPI Cards Grid */}

@@ -25,6 +25,13 @@ from app.models.all_models import (
     Notification,
     OrganizationSetting,
     DataRightsRequest,
+    RevokedToken,
+    InventoryItem,
+    Party,
+    PartyTransaction,
+    SalesDocument,
+    SalesDocumentItem,
+    BusinessExpense,
 )
 
 __all__ = [
@@ -54,5 +61,12 @@ __all__ = [
     "Notification",
     "OrganizationSetting",
     "DataRightsRequest",
+    "RevokedToken",
+    "InventoryItem",
+    "Party",
+    "PartyTransaction",
+    "SalesDocument",
+    "SalesDocumentItem",
+    "BusinessExpense",
 ]
 

@@ -522,4 +522,176 @@ class RevokedToken(Base):
     revoked_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
 
 
+# =====================================================================
+# GimBooks Business Suite Models (Billing, Inventory, Parties, Expenses)
+# =====================================================================
+
+class InventoryItem(Base):
+    __tablename__ = "inventory_items"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(255), nullable=False, index=True)
+    sku = Column(String(100), nullable=True)
+    hsn_sac = Column(String(50), nullable=True)
+    category = Column(String(100), default="General", nullable=False)
+    unit = Column(String(20), default="PCS", nullable=False)
+    item_type = Column(String(20), default="GOODS", nullable=False)  # GOODS, SERVICE
+    sale_price = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    purchase_price = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    tax_rate = Column(Numeric(5, 2), default=Decimal("18.00"), nullable=False)
+    current_stock = Column(Numeric(15, 3), default=Decimal("0.000"), nullable=False)
+    low_stock_threshold = Column(Numeric(15, 3), default=Decimal("5.000"), nullable=False)
+    batch_number = Column(String(100), nullable=True)
+    description = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
+class Party(Base):
+    __tablename__ = "parties"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(255), nullable=False, index=True)
+    party_type = Column(String(20), default="CUSTOMER", nullable=False, index=True)  # CUSTOMER, SUPPLIER, BOTH
+    gstin = Column(String(15), nullable=True, index=True)
+    pan = Column(String(10), nullable=True)
+    phone = Column(String(50), nullable=True)
+    email = Column(String(255), nullable=True)
+    address = Column(Text, nullable=True)
+    city = Column(String(100), nullable=True)
+    state = Column(String(100), nullable=True)
+    pincode = Column(String(10), nullable=True)
+    opening_balance = Column(Numeric(18, 2), default=Decimal("0.00"), nullable=False)
+    current_balance = Column(Numeric(18, 2), default=Decimal("0.00"), nullable=False)  # +ve = Receivable, -ve = Payable
+    credit_limit = Column(Numeric(18, 2), default=Decimal("0.00"), nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+    transactions = relationship("PartyTransaction", back_populates="party", cascade="all, delete-orphan")
+
+
+class SalesDocument(Base):
+    __tablename__ = "sales_documents"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    document_type = Column(String(40), default="TAX_INVOICE", nullable=False, index=True)
+    # TAX_INVOICE, QUOTATION, PROFORMA_INVOICE, DELIVERY_CHALLAN, PURCHASE_ORDER, CREDIT_NOTE, DEBIT_NOTE, BILL_OF_SUPPLY
+    document_number = Column(String(100), nullable=False, index=True)
+    document_date = Column(String(50), nullable=False)
+    due_date = Column(String(50), nullable=True)
+
+    party_id = Column(String(36), ForeignKey("parties.id", ondelete="SET NULL"), nullable=True, index=True)
+    party_name = Column(String(255), nullable=False)
+    party_gstin = Column(String(15), nullable=True)
+    party_address = Column(Text, nullable=True)
+    party_state = Column(String(100), nullable=True)
+    party_phone = Column(String(50), nullable=True)
+    place_of_supply = Column(String(100), nullable=True)
+    is_interstate = Column(Boolean, default=False, nullable=False)
+
+    subtotal = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    discount = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    taxable_amount = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    cgst = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    sgst = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    igst = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    total_tax = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    round_off = Column(Numeric(10, 2), default=Decimal("0.00"), nullable=False)
+    grand_total = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    amount_paid = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    payment_status = Column(String(20), default="UNPAID", nullable=False)  # UNPAID, PARTIAL, PAID
+    status = Column(String(30), default="ISSUED", nullable=False)  # DRAFT, ISSUED, CONVERTED, CANCELLED
+    converted_from_id = Column(String(36), nullable=True)
+    notes = Column(Text, nullable=True)
+    terms = Column(Text, nullable=True)
+
+    # E-Way Bill & E-Invoice Fields
+    ewb_number = Column(String(50), nullable=True)
+    ewb_date = Column(String(50), nullable=True)
+    ewb_valid_upto = Column(String(50), nullable=True)
+    transporter_name = Column(String(255), nullable=True)
+    vehicle_number = Column(String(50), nullable=True)
+    transport_mode = Column(String(20), nullable=True)  # ROAD, RAIL, AIR, SHIP
+    distance_km = Column(Integer, nullable=True)
+    from_pincode = Column(String(10), nullable=True)
+    to_pincode = Column(String(10), nullable=True)
+    irn_number = Column(String(128), nullable=True)
+    ack_number = Column(String(50), nullable=True)
+    ack_date = Column(String(50), nullable=True)
+
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+    items = relationship("SalesDocumentItem", back_populates="sales_document", cascade="all, delete-orphan")
+
+
+class SalesDocumentItem(Base):
+    __tablename__ = "sales_document_items"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    sales_document_id = Column(String(36), ForeignKey("sales_documents.id", ondelete="CASCADE"), nullable=False, index=True)
+    inventory_item_id = Column(String(36), ForeignKey("inventory_items.id", ondelete="SET NULL"), nullable=True)
+    line_number = Column(Integer, default=1, nullable=False)
+    item_name = Column(String(255), nullable=False)
+    hsn_sac = Column(String(50), nullable=True)
+    quantity = Column(Numeric(15, 3), default=Decimal("1.000"), nullable=False)
+    unit = Column(String(20), default="PCS", nullable=False)
+    unit_price = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    discount_percent = Column(Numeric(5, 2), default=Decimal("0.00"), nullable=False)
+    tax_rate = Column(Numeric(5, 2), default=Decimal("18.00"), nullable=False)
+    taxable_value = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    cgst_amount = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    sgst_amount = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    igst_amount = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    line_total = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+
+    sales_document = relationship("SalesDocument", back_populates="items")
+
+
+class PartyTransaction(Base):
+    __tablename__ = "party_transactions"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    party_id = Column(String(36), ForeignKey("parties.id", ondelete="CASCADE"), nullable=False, index=True)
+    transaction_type = Column(String(30), nullable=False, index=True)  # PAYMENT_IN, PAYMENT_OUT, SALE_INVOICE, PURCHASE_BILL, ADJUSTMENT
+    amount = Column(Numeric(15, 2), nullable=False)
+    payment_mode = Column(String(30), default="UPI", nullable=False)  # CASH, UPI, BANK_TRANSFER, CHEQUE, CARD, INVOICE
+    reference_number = Column(String(100), nullable=True)
+    sales_document_id = Column(String(36), ForeignKey("sales_documents.id", ondelete="SET NULL"), nullable=True)
+    transaction_date = Column(String(50), nullable=False)
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+    party = relationship("Party", back_populates="transactions")
+
+
+class BusinessExpense(Base):
+    __tablename__ = "business_expenses"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    title = Column(String(255), nullable=False)
+    category = Column(String(50), default="OFFICE_SUPPLIES", nullable=False, index=True)
+    vendor_name = Column(String(255), nullable=True)
+    vendor_gstin = Column(String(15), nullable=True)
+    expense_date = Column(String(50), nullable=False, index=True)
+    amount = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    gst_rate = Column(Numeric(5, 2), default=Decimal("0.00"), nullable=False)
+    gst_amount = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    total_amount = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    is_gst_eligible = Column(Boolean, default=False, nullable=False)
+    payment_mode = Column(String(30), default="UPI", nullable=False)  # CASH, UPI, BANK_TRANSFER, CARD
+    reference_no = Column(String(100), nullable=True)
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
+
 

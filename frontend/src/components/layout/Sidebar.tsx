@@ -19,12 +19,25 @@ import {
   FileCheck2,
   ChevronLeft,
   Plus,
+  Receipt,
+  Package,
+  BookOpen,
+  Wallet,
+  FileSpreadsheet,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-const navigation = [
+const billingNavigation = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-  { name: "Invoices & Bills", href: "/documents", icon: FileText },
+  { name: "Create Bill & Docs", href: "/billing", icon: Receipt, badge: "GST", badgeColor: "blue" },
+  { name: "Stock & Inventory", href: "/inventory", icon: Package },
+  { name: "Party Khata & Payments", href: "/ledgers", icon: BookOpen },
+  { name: "Business Expenses", href: "/expenses", icon: Wallet },
+  { name: "GST Returns (GSTR)", href: "/gst-returns", icon: FileSpreadsheet, badge: "1/2B/3B", badgeColor: "emerald" },
+];
+
+const workspaceNavigation = [
+  { name: "Scanned Bills Vault", href: "/documents", icon: FileText },
   { name: "Tax & Bill Approvals", href: "/approvals", icon: CheckCircle2, badge: "Review", badgeColor: "amber" },
   { name: "Vendors & Suppliers", href: "/suppliers", icon: Building2 },
   { name: "GST & Tax Audit", href: "/agents", icon: FileCheck2, badge: "Active", badgeColor: "emerald" },
@@ -90,31 +103,75 @@ export function Sidebar({ isOpen = true, onClose }: SidebarProps) {
         )}
       </div>
 
-      {/* Primary Action Button: Upload Invoice */}
-      <div className="px-4 pt-4 pb-1">
+      {/* Primary Action Buttons */}
+      <div className="px-4 pt-4 pb-1 space-y-2">
         <Link
-          href="/upload"
-          className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-500 hover:via-indigo-500 hover:to-blue-600 text-white text-xs font-semibold shadow-md shadow-blue-500/25 hover:shadow-lg hover:shadow-blue-500/35 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] transition-all duration-200 group relative overflow-hidden"
+          href="/billing?new=true"
+          className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-500 hover:via-teal-500 hover:to-emerald-600 text-white text-xs font-semibold shadow-md shadow-emerald-500/25 hover:shadow-lg hover:shadow-emerald-500/35 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] transition-all duration-200 group relative overflow-hidden"
         >
           <div className="absolute inset-0 bg-white/20 translate-x-[-100%] group-hover:translate-x-[100%] transition-transform duration-700" />
-          <Plus className="h-4 w-4 transition-transform group-hover:rotate-90 duration-200" />
-          <span>Upload Invoices</span>
+          <Receipt className="h-4 w-4 transition-transform group-hover:scale-110 duration-200" />
+          <span>+ Create GST Bill</span>
+        </Link>
+        <Link
+          href="/upload"
+          className="w-full flex items-center justify-center gap-2 py-2 px-4 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-500 hover:via-indigo-500 hover:to-blue-600 text-white text-xs font-semibold shadow-sm shadow-blue-500/20 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] transition-all duration-200 group relative overflow-hidden"
+        >
+          <UploadCloud className="h-3.5 w-3.5" />
+          <span>Scan Purchase Bill</span>
         </Link>
       </div>
 
       {/* Nav Menu */}
       <div className="flex-1 py-3 px-3 space-y-1 overflow-y-auto">
-        <div className="px-3 pb-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-          Workspace
+        <div className="px-3 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+          Billing & Books
         </div>
-        {navigation.map((item) => {
+        {billingNavigation.map((item) => {
           const isActive = pathname === item.href || (item.href !== "/dashboard" && pathname.startsWith(item.href));
           return (
             <Link
               key={item.name}
               href={item.href}
               className={cn(
-                "flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-medium transition-all duration-150 group",
+                "flex items-center justify-between px-3.5 py-2 rounded-xl text-xs font-medium transition-all duration-150 group",
+                isActive
+                  ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-600/30 font-semibold"
+                  : "text-slate-300 hover:bg-navy-800/80 hover:text-white hover:translate-x-1"
+              )}
+            >
+              <div className="flex items-center gap-3">
+                <item.icon className={cn("h-4 w-4 shrink-0 transition-transform duration-150 group-hover:scale-110", isActive ? "text-white" : "text-slate-400 group-hover:text-blue-400")} />
+                <span>{item.name}</span>
+              </div>
+              {item.badge && (
+                <span
+                  className={cn(
+                    "text-[10px] font-bold px-1.5 py-0.5 rounded-md border transition-colors",
+                    item.badgeColor === "blue" && "bg-blue-500/20 text-blue-300 border-blue-500/30",
+                    item.badgeColor === "amber" && "bg-amber-500/15 text-amber-300 border-amber-500/30",
+                    item.badgeColor === "emerald" && "bg-emerald-500/15 text-emerald-300 border-emerald-500/30 flex items-center gap-1"
+                  )}
+                >
+                  {item.badgeColor === "emerald" && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />}
+                  {item.badge}
+                </span>
+              )}
+            </Link>
+          );
+        })}
+
+        <div className="px-3 pt-3 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+          Tax Audit & Admin
+        </div>
+        {workspaceNavigation.map((item) => {
+          const isActive = pathname === item.href || (item.href !== "/dashboard" && pathname.startsWith(item.href));
+          return (
+            <Link
+              key={item.name}
+              href={item.href}
+              className={cn(
+                "flex items-center justify-between px-3.5 py-2 rounded-xl text-xs font-medium transition-all duration-150 group",
                 isActive
                   ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-600/30 font-semibold"
                   : "text-slate-300 hover:bg-navy-800/80 hover:text-white hover:translate-x-1"

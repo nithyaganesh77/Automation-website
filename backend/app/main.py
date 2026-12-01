@@ -24,6 +24,11 @@ from app.api.v1.onboarding import router as onboarding_router
 from app.api.v1.subscriptions import router as subscriptions_router
 from app.api.v1.super_admin import router as super_admin_router
 from app.api.v1.compliance import router as compliance_router
+from app.api.v1.inventory import router as inventory_router
+from app.api.v1.parties import router as parties_router
+from app.api.v1.billing import router as billing_router
+from app.api.v1.expenses import router as expenses_router
+from app.api.v1.gst_returns import router as gst_returns_router
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from app.core.rate_limit import limiter
@@ -218,6 +223,11 @@ app.include_router(onboarding_router, prefix=settings.API_V1_PREFIX)
 app.include_router(subscriptions_router, prefix=settings.API_V1_PREFIX)
 app.include_router(super_admin_router, prefix=settings.API_V1_PREFIX)
 app.include_router(compliance_router, prefix=settings.API_V1_PREFIX)
+app.include_router(inventory_router, prefix=settings.API_V1_PREFIX)
+app.include_router(parties_router, prefix=settings.API_V1_PREFIX)
+app.include_router(billing_router, prefix=settings.API_V1_PREFIX)
+app.include_router(expenses_router, prefix=settings.API_V1_PREFIX)
+app.include_router(gst_returns_router, prefix=settings.API_V1_PREFIX)
 
 
 if __name__ == "__main__":
