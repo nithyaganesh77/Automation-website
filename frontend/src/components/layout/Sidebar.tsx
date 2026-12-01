@@ -24,6 +24,7 @@ import {
   BookOpen,
   Wallet,
   FileSpreadsheet,
+  Plug,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -34,6 +35,7 @@ const billingNavigation = [
   { name: "Party Khata & Payments", href: "/ledgers", icon: BookOpen },
   { name: "Business Expenses", href: "/expenses", icon: Wallet },
   { name: "GST Returns (GSTR)", href: "/gst-returns", icon: FileSpreadsheet, badge: "1/2B/3B", badgeColor: "emerald" },
+  { name: "Integrations", href: "/integrations", icon: Plug, badge: "API", badgeColor: "blue" },
 ];
 
 const workspaceNavigation = [

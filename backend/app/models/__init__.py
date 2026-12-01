@@ -32,6 +32,11 @@ from app.models.all_models import (
     SalesDocument,
     SalesDocumentItem,
     BusinessExpense,
+    ApiKey,
+    InvoiceSequence,
+    AcademyIntegrationConfig,
+    StudentFeeAccount,
+    AcademyPaymentReceipt,
 )
 
 __all__ = [
@@ -68,5 +73,10 @@ __all__ = [
     "SalesDocument",
     "SalesDocumentItem",
     "BusinessExpense",
+    "ApiKey",
+    "InvoiceSequence",
+    "AcademyIntegrationConfig",
+    "StudentFeeAccount",
+    "AcademyPaymentReceipt",
 ]
 

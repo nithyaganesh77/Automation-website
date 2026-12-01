@@ -1,0 +1,391 @@
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlparse
+
+from app.models.all_models import (
+    Organization,
+    User,
+    OrganizationMember,
+    OrganizationSetting,
+    SalesDocument,
+    AcademyPaymentReceipt,
+)
+from app.core.security import hash_password, create_access_token
+
+
+def _create_second_org_and_token(db_session):
+    suffix = uuid.uuid4().hex[:6]
+    org = Organization(name=f"Other Org {suffix}", slug=f"other-org-{suffix}")
+    db_session.add(org)
+    db_session.flush()
+    user = User(
+        email=f"other_{suffix}@other.com",
+        hashed_password=hash_password("Secret123!"),
+        full_name="Other Admin",
+        is_active=True,
+    )
+    db_session.add(user)
+    db_session.flush()
+    db_session.add(OrganizationMember(organization_id=org.id, user_id=user.id, role="Admin"))
+    db_session.add(OrganizationSetting(organization_id=org.id, currency="INR"))
+    db_session.commit()
+    return org, create_access_token(user.id, org.id, "Admin")
+
+
+def test_api_key_lifecycle_and_scope_enforcement(client, test_org_and_admin):
+    admin_headers = {"Authorization": f"Bearer {test_org_and_admin['token']}"}
+
+    # 1. Create scoped API key (read-only)
+    ro_resp = client.post(
+        "/api/v1/api-keys",
+        headers=admin_headers,
+        json={"name": "ReadOnly Key", "scopes": ["academy:read"]},
+    )
+    assert ro_resp.status_code == 201
+    ro_key = ro_resp.json()["api_key"]
+    ro_id = ro_resp.json()["id"]
+    assert ro_key.startswith("dm_live_")
+
+    # Read-only key must be rejected on write endpoint (403)
+    write_attempt = client.post(
+        "/api/v1/integrations/academy/payments",
+        headers={"X-API-Key": ro_key},
+        json={
+            "academy_name": "Intellekt Academy",
+            "student_name": "Test Student",
+            "parent_name": "Test Parent",
+            "ia_admission_number": "IA-RO-001",
+            "class_board": "Class 10 - CBSE",
+            "total_agreed_fee": 30000,
+            "payment_amount": 10000,
+            "total_paid_amount": 10000,
+            "remaining_balance": 20000,
+            "payment_method": "UPI",
+            "transaction_reference": "TXN-RO-001",
+            "installment_number": 1,
+            "payment_date": "2026-12-01",
+            "mock_mode": True,
+        },
+    )
+    assert write_attempt.status_code == 403
+
+    # 2. List keys does NOT expose raw key or hash
+    keys_list = client.get("/api/v1/api-keys", headers=admin_headers).json()
+    assert any(k["id"] == ro_id for k in keys_list)
+    assert "api_key" not in keys_list[0]
+    assert "key_hash" not in keys_list[0]
+
+    # 3. Revoke key -> subsequent requests return 401
+    rev_resp = client.delete(f"/api/v1/api-keys/{ro_id}", headers=admin_headers)
+    assert rev_resp.status_code == 200
+    after_revoke = client.get(
+        "/api/v1/integrations/academy/dashboard",
+        headers={"X-API-Key": ro_key},
+    )
+    assert after_revoke.status_code == 401
+
+
+def test_mock_mode_isolation_and_installments(client, test_org_and_admin, db_session):
+    admin_headers = {"Authorization": f"Bearer {test_org_and_admin['token']}"}
+    org = test_org_and_admin["org"]
+
+    # Create full-scope API key
+    key_resp = client.post(
+        "/api/v1/api-keys",
+        headers=admin_headers,
+        json={"name": "n8n Integration", "scopes": ["academy:write", "academy:read"]},
+    )
+    api_key = key_resp.json()["api_key"]
+    n8n_headers = {"X-API-Key": api_key}
+
+    # Live mode MUST be blocked (412) before accounting verification
+    live_blocked = client.post(
+        "/api/v1/integrations/academy/payments",
+        headers=n8n_headers,
+        json={
+            "academy_name": "Intellekt Academy",
+            "student_name": "Aarav Sharma",
+            "parent_name": "Rajesh Sharma",
+            "ia_admission_number": "IA-LIVE-LOCK-1",
+            "class_board": "Class 10 - CBSE",
+            "total_agreed_fee": 48000,
+            "payment_amount": 16000,
+            "total_paid_amount": 16000,
+            "remaining_balance": 32000,
+            "payment_method": "UPI",
+            "transaction_reference": "TXN-LOCK-1",
+            "installment_number": 1,
+            "payment_date": "2026-12-01",
+            "mock_mode": False,
+        },
+    )
+    assert live_blocked.status_code == 412
+
+    # Mock Installment #1 succeeds immediately (test HTTPS proxy header -> https:// PDF link)
+    m1 = client.post(
+        "/api/v1/integrations/academy/payments",
+        headers={
+            **n8n_headers,
+            "Idempotency-Key": "MOCK-TXN-001",
+            "X-Forwarded-Proto": "https",
+            "X-Forwarded-Host": "automation-website-pyp9.onrender.com",
+        },
+        json={
+            "academy_name": "Intellekt Academy",
+            "student_name": "Diya Nair",
+            "parent_name": "Suresh Nair",
+            "ia_admission_number": "IA-MOCK-101",
+            "class_board": "Class 12 - ISC",
+            "total_agreed_fee": 60000,
+            "payment_amount": 20000,
+            "total_paid_amount": 20000,
+            "remaining_balance": 40000,
+            "payment_method": "UPI",
+            "transaction_reference": "MOCK-TXN-001",
+            "installment_number": 1,
+            "payment_date": "2026-12-01",
+            "next_payment_due_date": "2027-02-01",
+            "mock_mode": True,
+        },
+    )
+    assert m1.status_code == 200
+    m1_data = m1.json()
+    assert m1_data["mock_mode"] is True
+    assert m1_data["invoice_number"].startswith("MOCK-RCP-")
+    assert m1_data["pdf_download_url"].startswith("https://automation-website-pyp9.onrender.com/api/v1/integrations/academy/documents/")
+
+    # Verify Mock PDF download via signed URL
+    parsed = urlparse(m1_data["pdf_download_url"])
+    pdf_resp = client.get(f"{parsed.path}?{parsed.query}")
+    assert pdf_resp.status_code == 200
+    assert pdf_resp.headers["content-type"] == "application/pdf"
+    assert pdf_resp.content.startswith(b"%PDF-")
+
+    # Mock Installment #2 succeeds in isolated mock ledger
+    m2 = client.post(
+        "/api/v1/integrations/academy/payments",
+        headers=n8n_headers,
+        json={
+            "academy_name": "Intellekt Academy",
+            "student_name": "Diya Nair",
+            "parent_name": "Suresh Nair",
+            "ia_admission_number": "IA-MOCK-101",
+            "class_board": "Class 12 - ISC",
+            "total_agreed_fee": 60000,
+            "payment_amount": 20000,
+            "total_paid_amount": 40000,
+            "remaining_balance": 20000,
+            "payment_method": "BANK_TRANSFER",
+            "transaction_reference": "MOCK-TXN-002",
+            "installment_number": 2,
+            "payment_date": "2027-02-01",
+            "next_payment_due_date": "2027-04-01",
+            "mock_mode": True,
+        },
+    )
+    assert m2.status_code == 200
+    assert float(m2.json()["remaining_balance"]) == 20000.0
+
+    # Production GST/Sales ledger MUST remain completely untouched by mock payments
+    prod_sales = db_session.query(SalesDocument).filter(SalesDocument.organization_id == org.id).count()
+    assert prod_sales == 0
+    gst_summary = client.get("/api/v1/gst/summary", headers=admin_headers).json()
+    assert gst_summary["profit_and_loss"]["total_sales_revenue"] == 0.0
+
+
+def test_live_payments_no_double_revenue_idempotency_conflict_and_tenant_isolation(
+    client, test_org_and_admin, db_session
+):
+    admin_headers = {"Authorization": f"Bearer {test_org_and_admin['token']}"}
+    org = test_org_and_admin["org"]
+
+    # Verify accounting & enable production invoicing
+    cfg_resp = client.patch(
+        "/api/v1/integrations/academy/config",
+        headers=admin_headers,
+        json={
+            "academy_name": "Intellekt Academy",
+            "academy_address": "MG Road, Bengaluru",
+            "gst_enabled": False,
+            "accounting_verified": True,
+            "production_invoicing_enabled": True,
+        },
+    )
+    assert cfg_resp.status_code == 200
+    assert cfg_resp.json()["production_invoicing_enabled"] is True
+
+    key_resp = client.post(
+        "/api/v1/api-keys",
+        headers=admin_headers,
+        json={"name": "Live n8n Key", "scopes": ["academy:write", "academy:read"]},
+    )
+    api_key = key_resp.json()["api_key"]
+    n8n_headers = {"X-API-Key": api_key}
+
+    inst1_payload = {
+        "academy_name": "Intellekt Academy",
+        "student_name": "Aarav Sharma",
+        "parent_name": "Rajesh Sharma",
+        "ia_admission_number": "IA-2026-0412",
+        "class_board": "Class 10 - CBSE",
+        "total_agreed_fee": 48000,
+        "payment_amount": 16000,
+        "total_paid_amount": 16000,
+        "remaining_balance": 32000,
+        "payment_method": "UPI",
+        "transaction_reference": "TXN-LIVE-001",
+        "installment_number": 1,
+        "payment_date": "2026-12-01",
+        "next_payment_due_date": "2027-02-01",
+        "mock_mode": False,
+    }
+
+    # 1. Live Installment #1
+    r1 = client.post("/api/v1/integrations/academy/payments", headers=n8n_headers, json=inst1_payload)
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["duplicate"] is False
+    assert d1["invoice_number"].startswith("IA-RCP-")
+
+    # 2. Exact duplicate retry -> 200 OK with duplicate=True & identical invoice_number
+    r1_dup = client.post("/api/v1/integrations/academy/payments", headers=n8n_headers, json=inst1_payload)
+    assert r1_dup.status_code == 200
+    assert r1_dup.json()["duplicate"] is True
+    assert r1_dup.json()["invoice_number"] == d1["invoice_number"]
+
+    # 3. Conflicting reuse of same transaction_reference -> 409 Conflict
+    conflict_payload = {**inst1_payload, "payment_amount": 20000, "total_paid_amount": 20000, "remaining_balance": 28000}
+    r_conflict = client.post("/api/v1/integrations/academy/payments", headers=n8n_headers, json=conflict_payload)
+    assert r_conflict.status_code == 409
+
+    # 4. Deterministic math validation failure -> 422
+    bad_math = {
+        **inst1_payload,
+        "transaction_reference": "TXN-BAD-MATH",
+        "installment_number": 2,
+        "payment_amount": 16000,
+        "total_paid_amount": 32000,
+        "remaining_balance": 99999,  # Wrong balance!
+    }
+    r_bad = client.post("/api/v1/integrations/academy/payments", headers=n8n_headers, json=bad_math)
+    assert r_bad.status_code == 422
+
+    # 5. Live Installment #2 -> updates student account & SalesDocument.amount_paid WITHOUT double-counting revenue
+    inst2_payload = {
+        **inst1_payload,
+        "transaction_reference": "TXN-LIVE-002",
+        "installment_number": 2,
+        "payment_amount": 16000,
+        "total_paid_amount": 32000,
+        "remaining_balance": 16000,
+        "payment_date": "2027-02-01",
+        "next_payment_due_date": "2027-04-01",
+    }
+    r2 = client.post("/api/v1/integrations/academy/payments", headers=n8n_headers, json=inst2_payload)
+    assert r2.status_code == 200
+    assert float(r2.json()["total_paid"]) == 32000.0
+    assert float(r2.json()["remaining_balance"]) == 16000.0
+
+    # Verify ONLY ONE SalesDocument exists for agreed fee (48,000), not 2!
+    sales_docs = db_session.query(SalesDocument).filter(SalesDocument.organization_id == org.id).all()
+    assert len(sales_docs) == 1
+    assert float(sales_docs[0].grand_total) == 48000.0
+    assert float(sales_docs[0].amount_paid) == 32000.0
+
+    # Verify Student History endpoint returns both installments
+    hist = client.get("/api/v1/integrations/academy/students/IA-2026-0412/history", headers=n8n_headers)
+    assert hist.status_code == 200
+    assert len(hist.json()["receipts"]) == 2
+    assert float(hist.json()["student"]["remaining_balance"]) == 16000.0
+
+    # 6. Cross-Organization Tenant Isolation Check
+    _, other_token = _create_second_org_and_token(db_session)
+    other_headers = {"Authorization": f"Bearer {other_token}"}
+    cross_hist = client.get("/api/v1/integrations/academy/students/IA-2026-0412/history", headers=other_headers)
+    assert cross_hist.status_code == 404
+    cross_pdf = client.get(f"/api/v1/integrations/academy/documents/{d1['document_id']}/pdf", headers=other_headers)
+    assert cross_pdf.status_code == 404
+    unauth_pdf = client.get(f"/api/v1/integrations/academy/documents/{d1['document_id']}/pdf")
+    assert unauth_pdf.status_code == 401
+
+
+def test_gst_tax_invoice_and_concurrent_duplicate_requests(test_org_and_admin, db_session):
+    """
+    Tests 18% GST calculation + 4 simultaneous concurrent HTTP requests with the exact same
+    transaction_reference / Idempotency-Key using per-request DB sessions (mirroring production FastAPI).
+    """
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.database.session import get_db
+    from tests.conftest import TestingSessionLocal
+
+    def override_get_db_per_request():
+        sess = TestingSessionLocal()
+        try:
+            yield sess
+        finally:
+            sess.close()
+
+    app.dependency_overrides[get_db] = override_get_db_per_request
+    try:
+        with TestClient(app) as conc_client:
+            admin_headers = {"Authorization": f"Bearer {test_org_and_admin['token']}"}
+            org = test_org_and_admin["org"]
+
+            key_resp = conc_client.post(
+                "/api/v1/api-keys",
+                headers=admin_headers,
+                json={"name": "Concurrency Key", "scopes": ["academy:write", "academy:read"]},
+            )
+            api_key = key_resp.json()["api_key"]
+            n8n_headers = {"X-API-Key": api_key, "Idempotency-Key": "CONC-TXN-777"}
+
+            payload = {
+                "academy_name": "Intellekt Academy",
+                "student_name": "Rohan Verma",
+                "parent_name": "Anil Verma",
+                "ia_admission_number": "IA-CONC-777",
+                "class_board": "JEE Coaching - 18% GST",
+                "total_agreed_fee": 11800,
+                "payment_amount": 11800,
+                "total_paid_amount": 11800,
+                "remaining_balance": 0,
+                "payment_method": "UPI",
+                "transaction_reference": "CONC-TXN-777",
+                "installment_number": 1,
+                "payment_date": "2026-12-01",
+                "is_gst_applicable": True,
+                "gst_rate": 18,
+                "document_type": "TAX_INVOICE",
+                "mock_mode": True,
+            }
+
+            def _send(_):
+                return conc_client.post("/api/v1/integrations/academy/payments", headers=n8n_headers, json=payload)
+
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                results = list(pool.map(_send, range(4)))
+
+            statuses = [r.status_code for r in results]
+            assert all(s == 200 for s in statuses), f"Expected all 200 OK on concurrent idempotent retries, got {statuses}"
+            inv_numbers = {r.json()["invoice_number"] for r in results}
+            assert len(inv_numbers) == 1, f"Duplicate invoice numbers generated under concurrency: {inv_numbers}"
+
+            # Verify deterministic 18% GST tax-inclusive split: 11800 = 10000 taxable + 900 CGST + 900 SGST
+            first = results[0].json()
+            assert float(first["taxable_amount"]) == 10000.0
+            assert float(first["cgst"]) == 900.0
+            assert float(first["sgst"]) == 900.0
+
+            # Verify DB has exactly 1 receipt for CONC-TXN-777
+            count = (
+                db_session.query(AcademyPaymentReceipt)
+                .filter(
+                    AcademyPaymentReceipt.organization_id == org.id,
+                    AcademyPaymentReceipt.transaction_reference == "CONC-TXN-777",
+                )
+                .count()
+            )
+            assert count == 1
+    finally:
+        app.dependency_overrides.clear()

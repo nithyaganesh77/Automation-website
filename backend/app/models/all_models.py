@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Optional, List
 from sqlalchemy import (
     Column, String, Text, Integer, Float, Boolean, DateTime,
-    ForeignKey, Numeric, JSON
+    ForeignKey, Numeric, JSON, UniqueConstraint
 )
 from sqlalchemy.orm import relationship
 from app.database.session import Base
@@ -691,6 +691,126 @@ class BusinessExpense(Base):
     notes = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
     updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
+# =====================================================================
+# External Integrations & Intellekt Academy Fee Billing Models
+# =====================================================================
+
+class ApiKey(Base):
+    __tablename__ = "api_keys"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(150), nullable=False)
+    key_prefix = Column(String(20), nullable=False)
+    key_hash = Column(String(64), unique=True, nullable=False, index=True)
+    scopes = Column(JSON, default=list, nullable=False)  # e.g. ["academy:write", "academy:read"]
+    is_active = Column(Boolean, default=True, nullable=False, index=True)
+    last_used_at = Column(DateTime(timezone=True), nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+    created_by_user_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class InvoiceSequence(Base):
+    __tablename__ = "invoice_sequences"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "series_key", name="uq_org_series_key"),
+    )
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    series_key = Column(String(60), nullable=False, index=True)  # e.g. IA-RCP-2026, IA-INV-2026, MOCK-RCP-2026
+    last_number = Column(Integer, default=0, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
+class AcademyIntegrationConfig(Base):
+    __tablename__ = "academy_integration_configs"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    academy_name = Column(String(255), default="Intellekt Academy", nullable=False)
+    academy_gstin = Column(String(15), nullable=True)
+    academy_address = Column(Text, nullable=True)
+    academy_phone = Column(String(50), nullable=True)
+    academy_email = Column(String(255), nullable=True)
+    gst_enabled = Column(Boolean, default=False, nullable=False)
+    default_gst_rate = Column(Numeric(5, 2), default=Decimal("0.00"), nullable=False)
+    sac_code = Column(String(20), default="999293", nullable=False)
+    accounting_verified = Column(Boolean, default=False, nullable=False)
+    production_invoicing_enabled = Column(Boolean, default=False, nullable=False)
+    verified_by_user_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    verified_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
+class StudentFeeAccount(Base):
+    __tablename__ = "student_fee_accounts"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "ia_admission_number", "is_mock", name="uq_org_student_mock"),
+    )
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    ia_admission_number = Column(String(100), nullable=False, index=True)
+    is_mock = Column(Boolean, default=False, nullable=False, index=True)
+    academy_name = Column(String(255), nullable=False)
+    student_name = Column(String(255), nullable=False)
+    parent_name = Column(String(255), nullable=False)
+    class_board = Column(String(150), nullable=False)
+    total_agreed_fee = Column(Numeric(15, 2), nullable=False)
+    total_paid_amount = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    remaining_balance = Column(Numeric(15, 2), nullable=False)
+    last_installment_number = Column(Integer, default=0, nullable=False)
+    next_payment_due_date = Column(String(50), nullable=True)
+    primary_sales_document_id = Column(String(36), ForeignKey("sales_documents.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+    receipts = relationship("AcademyPaymentReceipt", back_populates="student_account", cascade="all, delete-orphan")
+
+
+class AcademyPaymentReceipt(Base):
+    __tablename__ = "academy_payment_receipts"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "invoice_number", name="uq_org_academy_invoice_num"),
+        UniqueConstraint("organization_id", "transaction_reference", "is_mock", name="uq_org_txn_ref_mock"),
+        UniqueConstraint("organization_id", "idempotency_key", "is_mock", name="uq_org_idemp_key_mock"),
+    )
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    student_account_id = Column(String(36), ForeignKey("student_fee_accounts.id", ondelete="CASCADE"), nullable=False, index=True)
+    sales_document_id = Column(String(36), ForeignKey("sales_documents.id", ondelete="SET NULL"), nullable=True)
+    invoice_number = Column(String(100), nullable=False, index=True)
+    document_type = Column(String(40), default="FEE_RECEIPT", nullable=False)  # FEE_RECEIPT, TAX_INVOICE, BILL_OF_SUPPLY
+    is_gst_applicable = Column(Boolean, default=False, nullable=False)
+    gst_rate = Column(Numeric(5, 2), default=Decimal("0.00"), nullable=False)
+    is_interstate = Column(Boolean, default=False, nullable=False)
+    taxable_amount = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    cgst = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    sgst = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    igst = Column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    payment_amount = Column(Numeric(15, 2), nullable=False)
+    total_paid_snapshot = Column(Numeric(15, 2), nullable=False)
+    remaining_balance_snapshot = Column(Numeric(15, 2), nullable=False)
+    payment_method = Column(String(50), nullable=False)
+    transaction_reference = Column(String(150), nullable=False, index=True)
+    idempotency_key = Column(String(150), nullable=False, index=True)
+    payload_fingerprint = Column(String(64), nullable=False)
+    installment_number = Column(Integer, nullable=False)
+    payment_date = Column(String(50), nullable=False)
+    next_payment_due_date = Column(String(50), nullable=True)
+    pdf_storage_path = Column(String(512), nullable=False)
+    pdf_sha256 = Column(String(64), nullable=False)
+    is_mock = Column(Boolean, default=False, nullable=False, index=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
+
+    student_account = relationship("StudentFeeAccount", back_populates="receipts")
+
 
 
 

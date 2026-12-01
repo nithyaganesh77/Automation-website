@@ -29,6 +29,8 @@ from app.api.v1.parties import router as parties_router
 from app.api.v1.billing import router as billing_router
 from app.api.v1.expenses import router as expenses_router
 from app.api.v1.gst_returns import router as gst_returns_router
+from app.api.v1.api_keys import router as api_keys_router
+from app.api.v1.academy_integration import router as academy_integration_router
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from app.core.rate_limit import limiter
@@ -228,6 +230,8 @@ app.include_router(parties_router, prefix=settings.API_V1_PREFIX)
 app.include_router(billing_router, prefix=settings.API_V1_PREFIX)
 app.include_router(expenses_router, prefix=settings.API_V1_PREFIX)
 app.include_router(gst_returns_router, prefix=settings.API_V1_PREFIX)
+app.include_router(api_keys_router, prefix=settings.API_V1_PREFIX)
+app.include_router(academy_integration_router, prefix=settings.API_V1_PREFIX)
 
 
 if __name__ == "__main__":

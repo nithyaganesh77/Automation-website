@@ -1,10 +1,12 @@
+import hmac
+from datetime import datetime, timezone
 from typing import Generator, Optional, List
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Header, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 from app.database.session import get_db
-from app.core.security import decode_token
-from app.models.all_models import User, OrganizationMember, Organization
+from app.core.security import decode_token, hash_api_key
+from app.models.all_models import User, OrganizationMember, Organization, ApiKey
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
@@ -98,4 +100,83 @@ def require_roles(allowed_roles: List[str]):
             )
         return auth_ctx
     return role_checker
+
+
+class IntegrationAuthContext:
+    def __init__(
+        self,
+        organization_id: str,
+        auth_type: str,  # "api_key" or "jwt"
+        scopes: List[str],
+        user: Optional[User] = None,
+        api_key: Optional[ApiKey] = None,
+    ):
+        self.organization_id = organization_id
+        self.auth_type = auth_type
+        self.scopes = scopes
+        self.user = user
+        self.api_key = api_key
+
+
+def require_integration_auth(required_scope: Optional[str] = None):
+    """
+    Authenticate external automation clients (n8n) via `X-API-Key` header
+    OR authenticated DocuMind dashboard users via `Authorization: Bearer <jwt>`.
+    Enforces strict organization isolation and scope checks.
+    """
+    def _checker(
+        x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+        token: Optional[str] = Depends(oauth2_scheme_optional),
+        db: Session = Depends(get_db),
+    ) -> IntegrationAuthContext:
+        if x_api_key:
+            key_digest = hash_api_key(x_api_key.strip())
+            api_key_rec = db.query(ApiKey).filter(
+                ApiKey.key_hash == key_digest,
+                ApiKey.is_active == True,
+            ).first()
+            if not api_key_rec or not hmac.compare_digest(api_key_rec.key_hash, key_digest):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid or revoked API key.",
+                )
+            if api_key_rec.expires_at:
+                exp = api_key_rec.expires_at
+                if exp.tzinfo is None:
+                    exp = exp.replace(tzinfo=timezone.utc)
+                if exp < datetime.now(timezone.utc):
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail="API key has expired.",
+                    )
+            scopes = api_key_rec.scopes or []
+            if required_scope and required_scope not in scopes and "*" not in scopes:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"API key lacks required scope: {required_scope}",
+                )
+            api_key_rec.last_used_at = datetime.now(timezone.utc)
+            db.commit()
+            return IntegrationAuthContext(
+                organization_id=api_key_rec.organization_id,
+                auth_type="api_key",
+                scopes=scopes,
+                api_key=api_key_rec,
+            )
+
+        if token:
+            user_ctx = get_current_user_context(token=token, db=db)
+            return IntegrationAuthContext(
+                organization_id=user_ctx.organization_id,
+                auth_type="jwt",
+                scopes=["*"],
+                user=user_ctx.user,
+            )
+
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required. Provide a valid X-API-Key header or Bearer token.",
+        )
+
+    return _checker
 

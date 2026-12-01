@@ -1,4 +1,6 @@
 import uuid
+import secrets
+import hashlib
 import bcrypt
 import jwt
 from datetime import datetime, timedelta, timezone
@@ -93,4 +95,32 @@ def decode_token(token: str) -> Optional[Dict[str, Any]]:
         return payload
     except jwt.PyJWTError:
         return None
+
+
+def generate_api_key(prefix: str = "dm_live_") -> str:
+    """Generate a cryptographically secure random API key."""
+    return f"{prefix}{secrets.token_hex(24)}"
+
+
+def hash_api_key(raw_key: str) -> str:
+    """Compute SHA-256 hex digest of an API key for secure storage."""
+    return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+
+
+def create_academy_pdf_token(
+    receipt_id: str,
+    organization_id: str,
+    expires_seconds: int = 86400,
+) -> str:
+    """Generate a cryptographically signed expiring token for academy PDF downloads."""
+    expire = datetime.now(timezone.utc) + timedelta(seconds=expires_seconds)
+    to_encode: Dict[str, Any] = {
+        "receipt_id": str(receipt_id),
+        "org_id": str(organization_id),
+        "type": "academy_pdf",
+        "jti": str(uuid.uuid4()),
+        "exp": expire,
+        "iat": datetime.now(timezone.utc),
+    }
+    return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 

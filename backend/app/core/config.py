@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     PROJECT_NAME: str = "DocuMind AI"
     VERSION: str = "1.0.0"
     API_V1_PREFIX: str = "/api/v1"
+    PUBLIC_API_BASE_URL: Optional[str] = Field(default=None, validation_alias="PUBLIC_API_BASE_URL")
     ENVIRONMENT: str = Field(default="development", validation_alias="ENVIRONMENT")
     DEBUG: bool = True
 
