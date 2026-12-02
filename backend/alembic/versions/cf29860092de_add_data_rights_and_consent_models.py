@@ -50,9 +50,9 @@ def upgrade() -> None:
         settings_cols = {c['name'] for c in inspector.get_columns('organization_settings')}
         with op.batch_alter_table('organization_settings', schema=None) as batch_op:
             if 'tenant_disable_external_ai' not in settings_cols:
-                batch_op.add_column(sa.Column('tenant_disable_external_ai', sa.Boolean(), nullable=False, server_default=sa.text('0')))
+                batch_op.add_column(sa.Column('tenant_disable_external_ai', sa.Boolean(), nullable=False, server_default=sa.false()))
             if 'consent_withdrawn' not in settings_cols:
-                batch_op.add_column(sa.Column('consent_withdrawn', sa.Boolean(), nullable=False, server_default=sa.text('0')))
+                batch_op.add_column(sa.Column('consent_withdrawn', sa.Boolean(), nullable=False, server_default=sa.false()))
             if 'consent_withdrawn_at' not in settings_cols:
                 batch_op.add_column(sa.Column('consent_withdrawn_at', sa.DateTime(timezone=True), nullable=True))
             if 'retention_policy_days' not in settings_cols:

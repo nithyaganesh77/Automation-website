@@ -45,7 +45,7 @@ def upgrade() -> None:
             if 'phone' not in org_cols:
                 batch_op.add_column(sa.Column('phone', sa.String(length=20), nullable=True))
             if 'onboarding_completed' not in org_cols:
-                batch_op.add_column(sa.Column('onboarding_completed', sa.Boolean(), server_default='0', nullable=False))
+                batch_op.add_column(sa.Column('onboarding_completed', sa.Boolean(), server_default=sa.false(), nullable=False))
             if 'onboarding_step' not in org_cols:
                 batch_op.add_column(sa.Column('onboarding_step', sa.String(length=50), server_default='NOT_STARTED', nullable=False))
 
