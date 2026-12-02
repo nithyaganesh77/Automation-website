@@ -37,6 +37,7 @@ def generate_academy_receipt_pdf(
     payment_method: str,
     transaction_reference: str,
     installment_number: int,
+    installment_number_authoritative: bool = True,
     payment_date: str,
     next_payment_due_date: Optional[str],
     is_gst_applicable: bool,
@@ -137,10 +138,11 @@ def generate_academy_receipt_pdf(
     c.drawString(23 * mm, y - 26 * mm, f"IA Admission No: {ia_admission_number}")
     c.drawString(23 * mm, y - 31.5 * mm, f"Class & Board: {class_board}")
 
-    c.drawString(115 * mm, y - 14 * mm, f"Installment No: #{installment_number}")
+    c.drawString(115 * mm, y - 14 * mm, f"Installment No: #{installment_number}" if installment_number_authoritative else "Installment No: Not Provided")
     c.drawString(115 * mm, y - 20 * mm, f"Payment Mode: {payment_method}")
     c.drawString(115 * mm, y - 26 * mm, f"Txn Reference: {transaction_reference}")
-    c.drawString(115 * mm, y - 31.5 * mm, f"Next Due Date: {next_payment_due_date or 'Paid in Full / N/A'}")
+    due_display = next_payment_due_date if next_payment_due_date else ("Paid in Full" if remaining_balance == Decimal("0.00") else "Not Provided")
+    c.drawString(115 * mm, y - 31.5 * mm, f"Next Due Date: {due_display}")
 
     # Fee & Tax Table
     y = y - 46 * mm
@@ -153,8 +155,9 @@ def generate_academy_receipt_pdf(
     c.drawRightString(width - 22 * mm, y - 5.5 * mm, "Amount (INR)")
 
     y -= 8 * mm
+    inst_desc = f"Installment #{installment_number}" if installment_number_authoritative else "Confirmed Fee Payment"
     rows = [
-        (f"Tuition & Academic Fee — Installment #{installment_number} ({class_board})", sac_code if is_gst_applicable else "Exempt", _fmt_inr(taxable_amount if is_gst_applicable else payment_amount)),
+        (f"Tuition & Academic Fee — {inst_desc} ({class_board})", sac_code if is_gst_applicable else "Exempt", _fmt_inr(taxable_amount if is_gst_applicable else payment_amount)),
     ]
     if is_gst_applicable:
         if igst > Decimal("0.00"):
@@ -186,12 +189,19 @@ def generate_academy_receipt_pdf(
     y -= 20 * mm
 
     # Student Account Balance Summary Box
+    is_fully_paid = remaining_balance == Decimal("0.00")
+    payment_status_label = "Fully Paid" if is_fully_paid else "Partially Paid"
+    status_color = colors.HexColor("#047857") if is_fully_paid else colors.HexColor("#B45309")
+
     c.setFillColor(light_bg)
     c.setStrokeColor(border_col)
-    c.roundRect(18 * mm, y - 30 * mm, width - 36 * mm, 30 * mm, 4, fill=1, stroke=1)
+    c.roundRect(18 * mm, y - 34 * mm, width - 36 * mm, 34 * mm, 4, fill=1, stroke=1)
     c.setFillColor(navy)
     c.setFont("Helvetica-Bold", 10)
     c.drawString(23 * mm, y - 7 * mm, "STUDENT FEE ACCOUNT SUMMARY")
+    c.setFillColor(status_color)
+    c.setFont("Helvetica-Bold", 10)
+    c.drawRightString(width - 23 * mm, y - 7 * mm, f"Status: {payment_status_label}")
 
     c.setFont("Helvetica", 9.5)
     c.setFillColor(colors.black)
@@ -206,8 +216,12 @@ def generate_academy_receipt_pdf(
     c.setFillColor(colors.black)
     c.setFont("Helvetica-Bold", 10)
     c.drawString(23 * mm, y - 26.5 * mm, "Remaining Fee Balance:")
-    c.setFillColor(colors.HexColor("#B45309") if remaining_balance > 0 else colors.HexColor("#047857"))
+    c.setFillColor(status_color)
     c.drawRightString(width - 23 * mm, y - 26.5 * mm, _fmt_inr(remaining_balance))
+
+    c.setFillColor(slate)
+    c.setFont("Helvetica", 8.5)
+    c.drawString(23 * mm, y - 31.5 * mm, f"Payment Status: {payment_status_label}")
 
     # Footer
     c.setFillColor(slate)

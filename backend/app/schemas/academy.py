@@ -80,7 +80,7 @@ class AcademyPaymentRequest(BaseModel):
     remaining_balance: Decimal = Field(..., ge=0)
     payment_method: str = Field(..., min_length=2, max_length=50)
     transaction_reference: str = Field(..., min_length=2, max_length=150)
-    installment_number: int = Field(..., ge=1)
+    installment_number: Optional[int] = Field(default=None, ge=1)
     payment_date: str = Field(..., min_length=8, max_length=50)
     next_payment_due_date: Optional[str] = None
 

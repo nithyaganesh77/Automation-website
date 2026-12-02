@@ -361,17 +361,19 @@ def record_academy_payment(
                 detail=f"Installment math mismatch: previous paid ({student_acc.total_paid_amount}) + payment_amount ({pay_amt}) = {expected_paid}, but received total_paid_amount ({total_paid}).",
             )
         expected_inst = student_acc.last_installment_number + 1
-        if req.installment_number != expected_inst:
+        if req.installment_number is not None and req.installment_number != expected_inst:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"Installment sequence mismatch: expected installment_number {expected_inst}, got {req.installment_number}.",
             )
+        resolved_inst = req.installment_number if req.installment_number is not None else expected_inst
     else:
-        if req.installment_number != 1:
+        if req.installment_number is not None and req.installment_number != 1:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"First payment for student {ia_num} must have installment_number=1.",
             )
+        resolved_inst = req.installment_number if req.installment_number is not None else 1
         if total_paid != pay_amt:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -387,6 +389,11 @@ def record_academy_payment(
     doc_type = req.document_type or ("TAX_INVOICE" if is_gst else "FEE_RECEIPT")
     if doc_type not in ("FEE_RECEIPT", "TAX_INVOICE", "BILL_OF_SUPPLY"):
         raise HTTPException(status_code=422, detail="document_type must be FEE_RECEIPT, TAX_INVOICE, or BILL_OF_SUPPLY.")
+    if not is_mock and (doc_type == "TAX_INVOICE" or is_gst) and (not cfg.accounting_verified or not cfg.gst_enabled):
+        raise HTTPException(
+            status_code=status.HTTP_412_PRECONDITION_FAILED,
+            detail="Cannot issue live GST Tax Invoice until GST registration and accounting verification are enabled.",
+        )
 
     taxable_amt, cgst_amt, sgst_amt, igst_amt = _compute_tax_split(
         pay_amt, is_gst, gst_rate, req.is_interstate
@@ -409,16 +416,16 @@ def record_academy_payment(
                 total_agreed_fee=agreed_fee,
                 total_paid_amount=total_paid,
                 remaining_balance=rem_bal,
-                last_installment_number=req.installment_number,
-                next_payment_due_date=req.next_payment_due_date,
+                last_installment_number=resolved_inst,
+                next_payment_due_date=req.next_payment_due_date if rem_bal > Decimal("0.00") else None,
             )
             db.add(student_acc)
             db.flush()
         else:
             student_acc.total_paid_amount = total_paid
             student_acc.remaining_balance = rem_bal
-            student_acc.last_installment_number = req.installment_number
-            student_acc.next_payment_due_date = req.next_payment_due_date
+            student_acc.last_installment_number = resolved_inst
+            student_acc.next_payment_due_date = req.next_payment_due_date if rem_bal > Decimal("0.00") else None
             db.flush()
 
         # Requirement 10: Do NOT double-count installment receipts as additional sales revenue!
@@ -503,7 +510,8 @@ def record_academy_payment(
             remaining_balance=rem_bal,
             payment_method=req.payment_method.strip().upper(),
             transaction_reference=txn_ref,
-            installment_number=req.installment_number,
+            installment_number=resolved_inst,
+            installment_number_authoritative=(req.installment_number is not None),
             payment_date=req.payment_date.strip(),
             next_payment_due_date=req.next_payment_due_date,
             is_gst_applicable=is_gst,
@@ -536,7 +544,7 @@ def record_academy_payment(
             transaction_reference=txn_ref,
             idempotency_key=idemp_key,
             payload_fingerprint=fingerprint,
-            installment_number=req.installment_number,
+            installment_number=resolved_inst,
             payment_date=req.payment_date.strip(),
             next_payment_due_date=req.next_payment_due_date,
             pdf_storage_path=pdf_path,

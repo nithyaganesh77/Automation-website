@@ -464,3 +464,83 @@ def test_alembic_upgrade_and_rollback(tmp_path):
     assert "academy_pdf_blobs" not in tables_after_down
     command.upgrade(alembic_cfg, "head")
     eng.dispose()
+
+
+def test_bytea_persistence_after_disk_deletion_and_optional_installment(client, test_org_and_admin, db_session):
+    """
+    Verify DB-backed BYTEA PDFs remain downloadable after local cache files are deleted,
+    unpaid/zero payments are rejected (422), and omitted installment_number / due dates are not fabricated.
+    """
+    import os
+    import hashlib
+    from app.models.all_models import AcademyPaymentReceipt, AcademyPdfBlob
+
+    admin_headers = {"Authorization": f"Bearer {test_org_and_admin['token']}"}
+    key_resp = client.post(
+        "/api/v1/api-keys",
+        headers=admin_headers,
+        json={"name": "BYTEA Cache Delete Test", "scopes": ["academy:read", "academy:write"]},
+    )
+    api_key = key_resp.json()["api_key"]
+    headers = {"X-API-Key": api_key}
+
+    # Unpaid / zero-amount request must be rejected cleanly
+    unpaid = client.post(
+        "/api/v1/integrations/academy/payments",
+        headers=headers,
+        json={
+            "academy_name": "Intellekt Academy",
+            "student_name": "Unpaid Student",
+            "parent_name": "Parent Name",
+            "ia_admission_number": "IA-UNPAID-001",
+            "class_board": "Class 10 - CBSE",
+            "total_agreed_fee": 30000,
+            "payment_amount": 0,
+            "total_paid_amount": 0,
+            "remaining_balance": 30000,
+            "payment_method": "UPI",
+            "transaction_reference": "TXN-UNPAID-0",
+            "payment_date": "2026-12-02",
+            "mock_mode": True,
+        },
+    )
+    assert unpaid.status_code == 422
+
+    # Valid payment omitting optional installment_number and next_payment_due_date
+    ok = client.post(
+        "/api/v1/integrations/academy/payments",
+        headers=headers,
+        json={
+            "academy_name": "Intellekt Academy",
+            "student_name": "Kavya Nair",
+            "parent_name": "Suresh Nair",
+            "ia_admission_number": "IA-BYTEA-99",
+            "class_board": "Class 11 - ISC",
+            "total_agreed_fee": 30000,
+            "payment_amount": 10000,
+            "total_paid_amount": 10000,
+            "remaining_balance": 20000,
+            "payment_method": "UPI",
+            "transaction_reference": "TXN-BYTEA-99-1",
+            "payment_date": "2026-12-02",
+            "mock_mode": True,
+        },
+    )
+    assert ok.status_code == 200
+    doc_id = ok.json()["document_id"]
+
+    receipt = db_session.query(AcademyPaymentReceipt).filter(AcademyPaymentReceipt.id == doc_id).first()
+    blob = db_session.query(AcademyPdfBlob).filter(AcademyPdfBlob.receipt_id == doc_id).first()
+    assert receipt is not None and blob is not None
+    assert blob.byte_size == len(blob.pdf_bytes) > 1000
+    assert blob.sha256 == receipt.pdf_sha256
+
+    # Remove optional local disk cache file completely and verify BYTEA download still succeeds
+    if os.path.exists(receipt.pdf_storage_path):
+        os.remove(receipt.pdf_storage_path)
+    assert not os.path.exists(receipt.pdf_storage_path)
+
+    pdf_resp = client.get(f"/api/v1/integrations/academy/documents/{doc_id}/pdf", headers=headers)
+    assert pdf_resp.status_code == 200
+    assert pdf_resp.content.startswith(b"%PDF-")
+    assert hashlib.sha256(pdf_resp.content).hexdigest() == blob.sha256

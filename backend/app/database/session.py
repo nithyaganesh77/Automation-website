@@ -64,6 +64,23 @@ def check_db_health() -> dict:
             except Exception:
                 prod_invoicing_enabled = False
 
+            storage_stats = {}
+            if dialect == "postgresql":
+                try:
+                    db_bytes = conn.execute(text("SELECT pg_database_size(current_database())")).scalar()
+                    blob_bytes = conn.execute(text("SELECT pg_total_relation_size('academy_pdf_blobs')")).scalar()
+                    if db_bytes is not None:
+                        db_mb = round(int(db_bytes) / (1024 * 1024), 2)
+                        storage_stats = {
+                            "db_size_bytes": int(db_bytes),
+                            "db_size_mb": db_mb,
+                            "pdf_blobs_bytes": int(blob_bytes or 0),
+                            "free_tier_limit_mb": 512,
+                            "utilization_pct": round((db_mb / 512.0) * 100.0, 2),
+                        }
+                except Exception:
+                    storage_stats = {}
+
             return {
                 "status": "healthy" if result == 1 else "unhealthy",
                 "dialect": dialect,
@@ -72,6 +89,7 @@ def check_db_health() -> dict:
                 "pdf_storage": "postgresql_bytea" if dialect == "postgresql" else "sqlite_blob_and_disk",
                 "academy_production_invoicing_enabled": prod_invoicing_enabled,
                 "pool_size": getattr(engine.pool, "size", lambda: None)() if hasattr(engine.pool, "size") else None,
+                **({"storage": storage_stats} if storage_stats else {}),
             }
     except Exception as e:
         return {
