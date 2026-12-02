@@ -37,6 +37,7 @@ from app.models.all_models import (
     AcademyIntegrationConfig,
     StudentFeeAccount,
     AcademyPaymentReceipt,
+    AcademyPdfBlob,
 )
 
 __all__ = [
@@ -78,5 +79,6 @@ __all__ = [
     "AcademyIntegrationConfig",
     "StudentFeeAccount",
     "AcademyPaymentReceipt",
+    "AcademyPdfBlob",
 ]
 

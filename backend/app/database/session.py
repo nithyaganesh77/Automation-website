@@ -1,12 +1,8 @@
-from sqlalchemy import create_engine, event
-from sqlalchemy.orm import sessionmaker, declarative_base, Session
-from app.core.config import settings
-
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker, declarative_base, Session
 from app.core.config import settings
 
-# Handle SQLite vs PostgreSQL production configuration
+# Handle SQLite (local dev/test only) vs PostgreSQL (Neon / production)
 is_sqlite = settings.DATABASE_URL.startswith("sqlite")
 
 if is_sqlite:
@@ -23,13 +19,13 @@ if is_sqlite:
         cursor.close()
 
 else:
-    # Production PostgreSQL with connection pooling and timeout guards
+    # Production PostgreSQL (Neon / pooled serverless compatible)
     engine = create_engine(
         settings.DATABASE_URL,
-        pool_size=20,
+        pool_size=10,
         max_overflow=10,
         pool_timeout=30,
-        pool_recycle=1800,
+        pool_recycle=300,
         pool_pre_ping=True,
         isolation_level="READ COMMITTED"
     )
@@ -48,21 +44,39 @@ def get_db():
 
 
 def check_db_health() -> dict:
-    """Performs a live ping and dialect inspection on the configured database."""
+    """Performs a live ping, dialect inspection, and Alembic revision check."""
     try:
         with engine.connect() as conn:
             result = conn.execute(text("SELECT 1")).scalar()
             dialect = engine.dialect.name
+            alembic_rev = None
+            try:
+                alembic_rev = conn.execute(text("SELECT version_num FROM alembic_version LIMIT 1")).scalar()
+            except Exception:
+                alembic_rev = None
+
+            prod_invoicing_enabled = False
+            try:
+                cnt = conn.execute(
+                    text("SELECT COUNT(*) FROM academy_integration_configs WHERE production_invoicing_enabled = TRUE")
+                ).scalar()
+                prod_invoicing_enabled = bool(cnt and int(cnt) > 0)
+            except Exception:
+                prod_invoicing_enabled = False
+
             return {
                 "status": "healthy" if result == 1 else "unhealthy",
                 "dialect": dialect,
                 "is_production": dialect == "postgresql",
-                "pool_size": getattr(engine.pool, "size", lambda: None)() if hasattr(engine.pool, "size") else None
+                "alembic_revision": alembic_rev,
+                "pdf_storage": "postgresql_bytea" if dialect == "postgresql" else "sqlite_blob_and_disk",
+                "academy_production_invoicing_enabled": prod_invoicing_enabled,
+                "pool_size": getattr(engine.pool, "size", lambda: None)() if hasattr(engine.pool, "size") else None,
             }
     except Exception as e:
         return {
             "status": "unhealthy",
             "error": str(e),
-            "dialect": engine.dialect.name
+            "dialect": engine.dialect.name,
         }
 

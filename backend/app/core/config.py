@@ -1,7 +1,34 @@
 import os
+import secrets
 from typing import List, Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field, AliasChoices, model_validator
+
+_KNOWN_INSECURE_DEFAULTS = {
+    "documind_ai_super_secret_jwt_key_enterprise_2026_change_in_production",
+    "documind_ai_super_secret_jwt_key_enterprise_2026_production_grade_hardened_security_token_secret_min64chars",
+    "documind_test_webhook_secret_hmac_2026",
+    "changeme",
+    "secret",
+}
+
+
+def is_render_runtime() -> bool:
+    """Detect whether the process is running inside Render infrastructure."""
+    return any(
+        os.getenv(var)
+        for var in ("RENDER", "RENDER_SERVICE_ID", "RENDER_EXTERNAL_URL", "RENDER_INSTANCE_ID")
+    )
+
+
+def normalize_database_url(url: str) -> str:
+    """Normalize PostgreSQL URLs to explicitly use the psycopg2 driver."""
+    cleaned = (url or "").strip()
+    if cleaned.startswith("postgres://"):
+        return "postgresql+psycopg2://" + cleaned[len("postgres://"):]
+    if cleaned.startswith("postgresql://"):
+        return "postgresql+psycopg2://" + cleaned[len("postgresql://"):]
+    return cleaned
 
 
 class Settings(BaseSettings):
@@ -12,35 +39,66 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = Field(default="development", validation_alias="ENVIRONMENT")
     DEBUG: bool = True
 
-    # Security & Auth
+    # Security & Auth (loaded from env; never ship static production secrets)
     SECRET_KEY: str = Field(
-        default="documind_ai_super_secret_jwt_key_enterprise_2026_production_grade_hardened_security_token_secret_min64chars",
-        validation_alias=AliasChoices("SECRET_KEY", "JWT_SECRET_KEY")
+        default="",
+        validation_alias=AliasChoices("JWT_SECRET_KEY", "SECRET_KEY")
     )
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30  # 30 minutes access token
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30
 
-    @model_validator(mode="after")
-    def validate_production_configuration(self):
-        # Fail fast if SECRET_KEY is missing or fewer than 64 characters
-        if not self.SECRET_KEY or len(self.SECRET_KEY) < 64:
-            raise ValueError(
-                "CRITICAL SECURITY ERROR: JWT_SECRET_KEY must be configured and be at least 64 characters long."
-            )
-        if self.ENVIRONMENT == "production":
-            if "change_in_production" in self.SECRET_KEY.lower():
-                raise ValueError(
-                    "CRITICAL SECURITY ERROR: Insecure default SECRET_KEY detected in production environment. "
-                    "Generate a cryptographically secure 64+ character random secret (e.g. openssl rand -hex 32) and set JWT_SECRET_KEY."
-                )
-        return self
-
-    # Database (PostgreSQL with SQLite fallback)
+    # Database (PostgreSQL required on Render/production; SQLite allowed only in local dev/test)
     DATABASE_URL: str = Field(
         default="sqlite:///./documind.db",
         validation_alias="DATABASE_URL"
     )
+
+    @model_validator(mode="after")
+    def validate_production_configuration(self):
+        on_render = is_render_runtime()
+        is_prod = self.ENVIRONMENT.lower() == "production" or on_render
+
+        # Normalize PostgreSQL driver prefix
+        self.DATABASE_URL = normalize_database_url(self.DATABASE_URL)
+
+        # Prevent silent fallback to ephemeral SQLite on Render or in production
+        if is_prod and (not self.DATABASE_URL or self.DATABASE_URL.startswith("sqlite")):
+            raise ValueError(
+                "CRITICAL DATABASE ERROR: Ephemeral SQLite is forbidden on Render or in production. "
+                "Configure a persistent PostgreSQL DATABASE_URL environment variable."
+            )
+
+        # Validate or provision JWT_SECRET_KEY
+        if not self.SECRET_KEY:
+            if is_prod:
+                raise ValueError(
+                    "CRITICAL SECURITY ERROR: JWT_SECRET_KEY must be explicitly set in production/Render "
+                    "(at least 64 cryptographically random characters)."
+                )
+            # Local development / automated test fallback: process-scoped random key (no static hardcoded secret)
+            self.SECRET_KEY = secrets.token_hex(48)
+
+        if len(self.SECRET_KEY) < 64:
+            raise ValueError(
+                "CRITICAL SECURITY ERROR: JWT_SECRET_KEY must be at least 64 characters long."
+            )
+
+        if self.SECRET_KEY.lower() in _KNOWN_INSECURE_DEFAULTS or "change_in_production" in self.SECRET_KEY.lower():
+            if is_prod:
+                raise ValueError(
+                    "CRITICAL SECURITY ERROR: Insecure placeholder JWT_SECRET_KEY rejected in production/Render. "
+                    "Generate a fresh 64+ character random secret (e.g. openssl rand -hex 32)."
+                )
+
+        if self.ENABLE_LIVE_PAYMENTS and (
+            not self.RAZORPAY_WEBHOOK_SECRET or self.RAZORPAY_WEBHOOK_SECRET in _KNOWN_INSECURE_DEFAULTS
+        ):
+            raise ValueError(
+                "CRITICAL SECURITY ERROR: RAZORPAY_WEBHOOK_SECRET must be set to a live secret when ENABLE_LIVE_PAYMENTS=true."
+            )
+
+        return self
 
     # Redis / Celery
     REDIS_URL: str = Field(default="redis://localhost:6379/0", validation_alias="REDIS_URL")

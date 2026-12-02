@@ -1,3 +1,4 @@
+import io
 import os
 import uuid
 import hashlib
@@ -46,16 +47,16 @@ def generate_academy_receipt_pdf(
     igst: Decimal,
     sac_code: str = "999293",
     is_mock: bool = False,
-) -> Tuple[str, str]:
+) -> Tuple[str, str, bytes]:
     """
     Deterministically renders an academy-branded A4 Fee Receipt / GST Tax Invoice PDF
-    using ReportLab and stores it safely under UPLOAD_DIR/{org_id}/academy/{live|mock}/{uuid}.pdf.
-    Returns: (absolute_pdf_path, sha256_hex)
+    using ReportLab into an in-memory buffer for PostgreSQL BYTEA persistence, and
+    optionally caches locally under UPLOAD_DIR/{org_id}/academy/{live|mock}/{uuid}.pdf.
+    Returns: (pdf_storage_path, sha256_hex, pdf_bytes)
     """
     mode_folder = "mock" if is_mock else "live"
     base_upload_dir = os.path.abspath(settings.UPLOAD_DIR)
     target_dir = os.path.abspath(os.path.join(base_upload_dir, organization_id, "academy", mode_folder))
-    os.makedirs(target_dir, exist_ok=True)
 
     file_name = f"{uuid.uuid4()}.pdf"
     pdf_path = os.path.abspath(os.path.join(target_dir, file_name))
@@ -64,7 +65,8 @@ def generate_academy_receipt_pdf(
     if not pdf_path.startswith(base_upload_dir):
         raise ValueError("Security violation: PDF destination outside allowed storage directory.")
 
-    c = canvas.Canvas(pdf_path, pagesize=A4)
+    buffer = io.BytesIO()
+    c = canvas.Canvas(buffer, pagesize=A4)
     width, height = A4
 
     # Optional diagonal watermark for mock/test mode
@@ -224,10 +226,15 @@ def generate_academy_receipt_pdf(
     c.showPage()
     c.save()
 
-    # Compute SHA-256 checksum
-    sha256 = hashlib.sha256()
-    with open(pdf_path, "rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            sha256.update(chunk)
+    pdf_bytes = buffer.getvalue()
+    sha256_hex = hashlib.sha256(pdf_bytes).hexdigest()
 
-    return pdf_path, sha256.hexdigest()
+    # Best-effort local disk cache (primary permanent storage is PostgreSQL BYTEA)
+    try:
+        os.makedirs(target_dir, exist_ok=True)
+        with open(pdf_path, "wb") as f:
+            f.write(pdf_bytes)
+    except OSError:
+        pass
+
+    return pdf_path, sha256_hex, pdf_bytes

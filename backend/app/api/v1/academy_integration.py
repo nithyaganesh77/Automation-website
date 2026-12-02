@@ -7,7 +7,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Header, Query, Request, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import desc
@@ -27,6 +27,7 @@ from app.models.all_models import (
     AcademyIntegrationConfig,
     StudentFeeAccount,
     AcademyPaymentReceipt,
+    AcademyPdfBlob,
     InvoiceSequence,
     SalesDocument,
     SalesDocumentItem,
@@ -79,18 +80,24 @@ def _get_or_create_config(db: Session, org_id: str) -> AcademyIntegrationConfig:
         AcademyIntegrationConfig.organization_id == org_id
     ).first()
     if not cfg:
-        cfg = AcademyIntegrationConfig(
-            organization_id=org_id,
-            academy_name="Intellekt Academy",
-            gst_enabled=False,
-            default_gst_rate=Decimal("0.00"),
-            sac_code="999293",
-            accounting_verified=False,
-            production_invoicing_enabled=False,
-        )
-        db.add(cfg)
-        db.commit()
-        db.refresh(cfg)
+        try:
+            cfg = AcademyIntegrationConfig(
+                organization_id=org_id,
+                academy_name="Intellekt Academy",
+                gst_enabled=False,
+                default_gst_rate=Decimal("0.00"),
+                sac_code="999293",
+                accounting_verified=False,
+                production_invoicing_enabled=False,
+            )
+            db.add(cfg)
+            db.commit()
+            db.refresh(cfg)
+        except IntegrityError:
+            db.rollback()
+            cfg = db.query(AcademyIntegrationConfig).filter(
+                AcademyIntegrationConfig.organization_id == org_id
+            ).first()
     return cfg
 
 
@@ -477,8 +484,8 @@ def record_academy_payment(
                     primary_sale.payment_status = "PAID" if rem_bal == Decimal("0.00") else "PARTIAL"
                     linked_sales_doc_id = primary_sale.id
 
-        # Render Academy-Branded PDF
-        pdf_path, pdf_sha256 = generate_academy_receipt_pdf(
+        # Render Academy-Branded PDF bytes + SHA-256 checksum
+        pdf_path, pdf_sha256, pdf_bytes = generate_academy_receipt_pdf(
             organization_id=org_id,
             academy_name=req.academy_name.strip() or cfg.academy_name,
             academy_gstin=cfg.academy_gstin,
@@ -537,6 +544,19 @@ def record_academy_payment(
             is_mock=is_mock,
         )
         db.add(receipt)
+        db.flush()
+
+        # Store PDF binary permanently in PostgreSQL BYTEA (survives ephemeral disk wipes)
+        pdf_blob = AcademyPdfBlob(
+            organization_id=org_id,
+            receipt_id=receipt.id,
+            file_name=f"{invoice_number}.pdf",
+            content_type="application/pdf",
+            pdf_bytes=pdf_bytes,
+            sha256=pdf_sha256,
+            byte_size=len(pdf_bytes),
+        )
+        db.add(pdf_blob)
         db.commit()
         db.refresh(receipt)
 
@@ -671,10 +691,32 @@ def download_academy_pdf(
         AcademyPaymentReceipt.id == document_id,
         AcademyPaymentReceipt.organization_id == org_id,
     ).first()
-    if not receipt or not os.path.exists(receipt.pdf_storage_path):
+    if not receipt:
         raise HTTPException(status_code=404, detail="PDF document not found.")
 
-    # Strict Path Containment Check (Anti-LFI)
+    # Primary permanent source: PostgreSQL BYTEA blob with SHA-256 verification
+    pdf_blob = db.query(AcademyPdfBlob).filter(
+        AcademyPdfBlob.receipt_id == receipt.id,
+        AcademyPdfBlob.organization_id == org_id,
+    ).first()
+    if pdf_blob and pdf_blob.pdf_bytes:
+        actual_sha = hashlib.sha256(pdf_blob.pdf_bytes).hexdigest()
+        if actual_sha != receipt.pdf_sha256:
+            raise HTTPException(status_code=500, detail="PDF integrity verification failed (checksum mismatch).")
+        return Response(
+            content=pdf_blob.pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'inline; filename="{receipt.invoice_number}.pdf"',
+                "X-Content-SHA256": receipt.pdf_sha256,
+                "Cache-Control": "private, max-age=300",
+            },
+        )
+
+    # Fallback: local filesystem cache with strict path containment & checksum verification
+    if not os.path.exists(receipt.pdf_storage_path):
+        raise HTTPException(status_code=404, detail="PDF document not found.")
+
     allowed_base = os.path.abspath(settings.UPLOAD_DIR)
     real_pdf = os.path.abspath(receipt.pdf_storage_path)
     if not real_pdf.startswith(allowed_base):

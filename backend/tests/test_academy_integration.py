@@ -161,6 +161,20 @@ def test_mock_mode_isolation_and_installments(client, test_org_and_admin, db_ses
     assert pdf_resp.headers["content-type"] == "application/pdf"
     assert pdf_resp.content.startswith(b"%PDF-")
 
+    # Simulate ephemeral container restart wiping local disk PDF -> PostgreSQL BYTEA blob MUST still serve exact PDF!
+    import os
+    from app.models.all_models import AcademyPdfBlob
+    rec = db_session.query(AcademyPaymentReceipt).filter(AcademyPaymentReceipt.id == m1_data["document_id"]).first()
+    assert rec is not None
+    if os.path.exists(rec.pdf_storage_path):
+        os.remove(rec.pdf_storage_path)
+    assert not os.path.exists(rec.pdf_storage_path)
+    blob = db_session.query(AcademyPdfBlob).filter(AcademyPdfBlob.receipt_id == rec.id).first()
+    assert blob is not None and blob.sha256 == rec.pdf_sha256
+    pdf_after_disk_wipe = client.get(f"{parsed.path}?{parsed.query}")
+    assert pdf_after_disk_wipe.status_code == 200
+    assert pdf_after_disk_wipe.content == blob.pdf_bytes
+
     # Mock Installment #2 succeeds in isolated mock ledger
     m2 = client.post(
         "/api/v1/integrations/academy/payments",
@@ -389,3 +403,64 @@ def test_gst_tax_invoice_and_concurrent_duplicate_requests(test_org_and_admin, d
             assert count == 1
     finally:
         app.dependency_overrides.clear()
+
+
+def test_production_and_render_configuration_guards(monkeypatch):
+    """Verify Render / production fails fast on ephemeral SQLite or missing/weak JWT_SECRET_KEY."""
+    import pytest
+    from app.core.config import Settings
+
+    # 1. SQLite forbidden on Render
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.setenv("JWT_SECRET_KEY", "a" * 64)
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///./documind.db")
+    with pytest.raises(ValueError, match="SQLite is forbidden"):
+        Settings(_env_file=None)
+
+    # 2. Missing JWT_SECRET_KEY forbidden in production
+    monkeypatch.delenv("RENDER", raising=False)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@ep-host/neondb?sslmode=require")
+    monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
+    monkeypatch.delenv("SECRET_KEY", raising=False)
+    with pytest.raises(ValueError, match="JWT_SECRET_KEY must be explicitly set"):
+        Settings(_env_file=None)
+
+    # 3. Valid Render + Neon PostgreSQL + 64-char secret passes and normalizes driver
+    monkeypatch.setenv("JWT_SECRET_KEY", "x" * 64)
+    valid = Settings(_env_file=None)
+    assert valid.DATABASE_URL.startswith("postgresql+psycopg2://")
+
+
+def test_alembic_upgrade_and_rollback(tmp_path):
+    """Verify full Alembic upgrade -> downgrade -> upgrade cycle creates all Academy & BYTEA PDF tables."""
+    from alembic.config import Config
+    from alembic import command
+    from sqlalchemy import create_engine, inspect
+
+    db_file = tmp_path / "alembic_verify.db"
+    alembic_cfg = Config("backend/alembic.ini")
+    alembic_cfg.set_main_option("script_location", "backend/alembic")
+    alembic_cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_file.as_posix()}")
+
+    command.upgrade(alembic_cfg, "head")
+    eng = create_engine(f"sqlite:///{db_file.as_posix()}")
+    tables = set(inspect(eng).get_table_names())
+    for expected in [
+        "organizations",
+        "users",
+        "api_keys",
+        "invoice_sequences",
+        "academy_integration_configs",
+        "student_fee_accounts",
+        "academy_payment_receipts",
+        "academy_pdf_blobs",
+        "sales_documents",
+    ]:
+        assert expected in tables, f"Missing table {expected} after alembic upgrade head"
+
+    command.downgrade(alembic_cfg, "cf29860092de")
+    tables_after_down = set(inspect(eng).get_table_names())
+    assert "academy_pdf_blobs" not in tables_after_down
+    command.upgrade(alembic_cfg, "head")
+    eng.dispose()

@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Optional, List
 from sqlalchemy import (
     Column, String, Text, Integer, Float, Boolean, DateTime,
-    ForeignKey, Numeric, JSON, UniqueConstraint
+    ForeignKey, Numeric, JSON, UniqueConstraint, LargeBinary
 )
 from sqlalchemy.orm import relationship
 from app.database.session import Base
@@ -810,6 +810,23 @@ class AcademyPaymentReceipt(Base):
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
 
     student_account = relationship("StudentFeeAccount", back_populates="receipts")
+    pdf_blob = relationship("AcademyPdfBlob", back_populates="receipt", uselist=False, cascade="all, delete-orphan")
+
+
+class AcademyPdfBlob(Base):
+    __tablename__ = "academy_pdf_blobs"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    receipt_id = Column(String(36), ForeignKey("academy_payment_receipts.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    file_name = Column(String(255), nullable=False)
+    content_type = Column(String(100), default="application/pdf", nullable=False)
+    pdf_bytes = Column(LargeBinary, nullable=False)  # Stored as PostgreSQL BYTEA
+    sha256 = Column(String(64), nullable=False)
+    byte_size = Column(Integer, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+    receipt = relationship("AcademyPaymentReceipt", back_populates="pdf_blob")
 
 
 

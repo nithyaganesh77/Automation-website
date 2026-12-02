@@ -85,84 +85,123 @@ async def prometheus_metrics_and_logging_middleware(request: Request, call_next)
 
 @app.on_event("startup")
 def on_startup():
-    logger.info("Initializing DocuMind AI database tables...")
-    Base.metadata.create_all(bind=engine)
-    
-    # Auto-seed default Admin and Reviewer if missing (ensures survival across container restarts)
+    from pathlib import Path
+    from app.core.config import is_render_runtime
+
+    is_prod = settings.ENVIRONMENT.lower() == "production" or is_render_runtime()
+
+    logger.info("Running database schema migrations / initialization...")
     try:
-        from app.database.session import SessionLocal
-        from app.models.all_models import User, Organization, OrganizationMember, OrganizationSetting
-        from app.core.security import hash_password
+        from alembic.config import Config as AlembicConfig
+        from alembic import command as alembic_command
 
-        db = SessionLocal()
+        backend_root = Path(__file__).resolve().parent.parent
+        alembic_ini = backend_root / "alembic.ini"
+        alembic_dir = backend_root / "alembic"
+        if alembic_ini.exists() and alembic_dir.exists() and not settings.DATABASE_URL.startswith("sqlite:///./test"):
+            cfg = AlembicConfig(str(alembic_ini))
+            cfg.set_main_option("script_location", str(alembic_dir))
+            alembic_command.upgrade(cfg, "head")
+            logger.info("Alembic migrations verified at head.")
+    except Exception as mig_err:
+        logger.warning(f"Startup Alembic check fallback ({mig_err}); verifying metadata...")
+        Base.metadata.create_all(bind=engine)
+
+    # Never seed or retain default demo passwords in production / Render environments
+    if is_prod:
         try:
-            admin = db.query(User).filter(User.email == "admin@documind.ai").first()
-            if not admin:
-                org = db.query(Organization).filter(Organization.slug == "documind-hq").first()
-                if not org:
-                    org = Organization(
-                        name="DocuMind HQ",
-                        slug="documind-hq",
-                        legal_name="DocuMind Technologies Private Limited",
-                        gstin="29AAAAA0000A1Z5",
-                        onboarding_completed=True,
-                        onboarding_step="COMPLETE"
-                    )
-                    db.add(org)
-                    db.flush()
-                    org_setting = OrganizationSetting(
-                        organization_id=org.id,
-                        ai_provider="gemini",
-                        currency="INR"
-                    )
-                    db.add(org_setting)
+            from app.database.session import SessionLocal
+            from app.models.all_models import User
+            from app.core.security import verify_password
 
-                admin = User(
-                    email="admin@documind.ai",
-                    hashed_password=hash_password("Password123!"),
-                    full_name="Alex Mercer (Chief Admin)",
-                    is_active=True,
-                    is_superuser=True
-                )
-                db.add(admin)
-                db.flush()
+            db = SessionLocal()
+            try:
+                for demo_email in ("admin@documind.ai", "reviewer@documind.ai"):
+                    u = db.query(User).filter(User.email == demo_email).first()
+                    if u and verify_password("Password123!", u.hashed_password):
+                        u.is_active = False
+                        logger.warning(f"Disabled default demo credentials for {demo_email} in production.")
+                db.commit()
+            finally:
+                db.close()
+        except Exception as prod_guard_err:
+            logger.error(f"Production credential guard check failed: {prod_guard_err}")
+    else:
+        # Development-only default Admin and Reviewer seeding
+        try:
+            from app.database.session import SessionLocal
+            from app.models.all_models import User, Organization, OrganizationMember, OrganizationSetting
+            from app.core.security import hash_password
 
-                member = OrganizationMember(
-                    organization_id=org.id,
-                    user_id=admin.id,
-                    role="Admin"
-                )
-                db.add(member)
+            db = SessionLocal()
+            try:
+                admin = db.query(User).filter(User.email == "admin@documind.ai").first()
+                if not admin:
+                    org = db.query(Organization).filter(Organization.slug == "documind-hq").first()
+                    if not org:
+                        org = Organization(
+                            name="DocuMind HQ",
+                            slug="documind-hq",
+                            legal_name="DocuMind Technologies Private Limited",
+                            gstin="29AAAAA0000A1Z5",
+                            onboarding_completed=True,
+                            onboarding_step="COMPLETE"
+                        )
+                        db.add(org)
+                        db.flush()
+                        org_setting = OrganizationSetting(
+                            organization_id=org.id,
+                            ai_provider="gemini",
+                            currency="INR"
+                        )
+                        db.add(org_setting)
 
-            reviewer = db.query(User).filter(User.email == "reviewer@documind.ai").first()
-            if not reviewer:
-                org = db.query(Organization).filter(Organization.slug == "documind-hq").first()
-                if org:
-                    reviewer = User(
-                        email="reviewer@documind.ai",
+                    admin = User(
+                        email="admin@documind.ai",
                         hashed_password=hash_password("Password123!"),
-                        full_name="Sarah Jenkins (Financial Reviewer)",
+                        full_name="Alex Mercer (Chief Admin)",
                         is_active=True,
-                        is_superuser=False
+                        is_superuser=True
                     )
-                    db.add(reviewer)
+                    db.add(admin)
                     db.flush()
+
                     member = OrganizationMember(
                         organization_id=org.id,
-                        user_id=reviewer.id,
-                        role="Reviewer"
+                        user_id=admin.id,
+                        role="Admin"
                     )
                     db.add(member)
 
-            db.commit()
-            logger.info("Admin and Reviewer default accounts verified.")
-        except Exception as seed_err:
-            db.rollback()
-            logger.error(f"Error seeding accounts on startup: {seed_err}")
-        finally:
-            db.close()
-    except Exception as e:
-        logger.error(f"Startup seeding error: {e}")
+                reviewer = db.query(User).filter(User.email == "reviewer@documind.ai").first()
+                if not reviewer:
+                    org = db.query(Organization).filter(Organization.slug == "documind-hq").first()
+                    if org:
+                        reviewer = User(
+                            email="reviewer@documind.ai",
+                            hashed_password=hash_password("Password123!"),
+                            full_name="Sarah Jenkins (Financial Reviewer)",
+                            is_active=True,
+                            is_superuser=False
+                        )
+                        db.add(reviewer)
+                        db.flush()
+                        member = OrganizationMember(
+                            organization_id=org.id,
+                            user_id=reviewer.id,
+                            role="Reviewer"
+                        )
+                        db.add(member)
+
+                db.commit()
+                logger.info("Development Admin and Reviewer accounts verified.")
+            except Exception as seed_err:
+                db.rollback()
+                logger.error(f"Error seeding accounts on startup: {seed_err}")
+            finally:
+                db.close()
+        except Exception as e:
+            logger.error(f"Startup seeding error: {e}")
 
     logger.info("DocuMind AI application startup complete.")
 
