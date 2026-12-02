@@ -1,4 +1,5 @@
 import time
+import uuid
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -219,6 +220,9 @@ def root():
     }
 
 
+BOOT_ID = uuid.uuid4().hex[:12]
+
+
 @app.get("/health", tags=["Health"])
 def health_check():
     db_health = check_db_health()
@@ -227,6 +231,7 @@ def health_check():
         "service": settings.PROJECT_NAME,
         "version": settings.VERSION,
         "environment": settings.ENVIRONMENT,
+        "boot_id": BOOT_ID,
         "database": db_health
     }
 
