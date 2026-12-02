@@ -92,16 +92,27 @@ The security suite covers login throttling, upload signature rejection, safe fil
 | API | FastAPI, Python 3.11, Pydantic v2, SQLAlchemy, Alembic, SlowAPI |
 | Document processing | PyMuPDF, python-docx, openpyxl, Pillow, PureMagic, Filetype |
 | Orchestration | LangGraph with Gemini, Groq, and a deterministic fallback |
-| Storage and background jobs | PostgreSQL 16 or SQLite, Redis, MinIO, Qdrant, Celery |
+| Storage and background jobs | Neon PostgreSQL (BYTEA PDF blobs, Alembic migrations) or SQLite (dev), Redis, MinIO, Qdrant, Celery |
 | Hosting | Cloudflare Workers for the frontend and Render for the API |
 
-The backend lives in `backend/app/`, with agents in `backend/app/agents/`, versioned endpoints in `backend/app/api/v1/`, and tests in `backend/tests/`. The web application lives in `frontend/src/`. Deployment configuration is in `worker.js`, `wrangler.jsonc`, and `docker-compose.yml`.
+### Intellekt Academy Integration & API Keys
+
+- **Integrations Console**: Manage scoped external application API keys (`academy:read`, `academy:write`) and inspect student fee ledgers, receipts, and outstanding balances at `/integrations`.
+- **Academy API Endpoints**:
+  - `POST /api/v1/integrations/academy/payments` — Records mock (`mock_mode=true`) or live fee payments with `Decimal` financial validation, duplicate prevention (`Idempotency-Key` + `transaction_reference`), conflict detection (`409`), and ReportLab PDF receipt generation stored in PostgreSQL `BYTEA`.
+  - `GET /api/v1/integrations/academy/students/{ia_admission_number}/history` — Returns student fee account summaries and installment receipt history.
+  - `GET /api/v1/integrations/academy/documents/{document_id}/pdf` — Serves stored PDFs via expiring signed URLs or `X-API-Key` authentication with SHA-256 verification.
+  - `POST /api/v1/api-keys`, `GET /api/v1/api-keys`, `DELETE /api/v1/api-keys/{key_id}` — Admin API key lifecycle management.
+- **Render Production Requirements**: `DATABASE_URL` (Neon PostgreSQL), `JWT_SECRET_KEY` (>= 64 chars), `ENVIRONMENT=production`, `PUBLIC_API_BASE_URL`. SQLite fallback and default demo credentials are blocked when `ENVIRONMENT=production` or on Render.
+
+The backend lives in `backend/app/`, with agents in `backend/app/agents/`, versioned endpoints in `backend/app/api/v1/`, and tests in `backend/tests/`. The web application lives in `frontend/src/`. Deployment configuration is in `worker.js`, `wrangler.jsonc`, `render.yaml`, and `docker-compose.yml`.
 
 [Web app](https://documind.kizuna2026.workers.dev) · [API backend](https://automation-website-pyp9.onrender.com) · [Swagger UI](https://automation-website-pyp9.onrender.com/docs)
 
 ## Further reading
 
 - [System architecture](docs/architecture/ARCHITECTURE.md)
+- [Neon PostgreSQL & Academy verification report](docs/NEON_POSTGRES_INTEGRATION_VERIFICATION.md)
 - [Customer installation and deployment guide](docs/CUSTOMER_INSTALLATION_GUIDE.md)
 - [Customer pilot onboarding guide](docs/PHASE_5I_CUSTOMER_PILOT_GUIDE.md)
 - [Production readiness audit](docs/PRODUCTION_READINESS.md)

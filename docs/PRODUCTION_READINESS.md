@@ -96,3 +96,11 @@ For commercial multi-node cloud deployment:
 | **Background Celery Worker Process** | Low | Async tasks execute inline or via Redis Celery | In production, ensure `celery -A app.core.celery_app worker -l info` runs as a supervised container. |
 | **PaddleOCR Engine on Windows** | Low | Fallback native PyMuPDF active | When deploying to Linux containers, enable full PaddleOCR GPU/CPU engine for noisy scanned camera images. |
 
+---
+
+## 6. December 2, 2026 Update: Hosted Neon PostgreSQL & Academy Persistence
+
+- Hosted Render backend (`https://automation-website-pyp9.onrender.com`) migrated from ephemeral SQLite/disk storage to managed **Neon PostgreSQL** (`alembic_revision: e8f1a2b3c4d5`) with **PostgreSQL `BYTEA`** receipt PDF storage (`academy_pdf_blobs`).
+- Production configuration guards enforce non-SQLite `DATABASE_URL`, a 64+ character `JWT_SECRET_KEY`, and disable demo admin credentials (`admin@documind.ai` / `reviewer@documind.ai`) in production (`401` verified).
+- See [NEON_POSTGRES_INTEGRATION_VERIFICATION.md](NEON_POSTGRES_INTEGRATION_VERIFICATION.md) for the complete pre-restart, 3-installment, and post-restart persistence test report (51/51 backend tests passed, 30/30 Next.js routes built).
+
