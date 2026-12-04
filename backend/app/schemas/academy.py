@@ -85,7 +85,11 @@ class AcademyPaymentRequest(BaseModel):
     next_payment_due_date: Optional[str] = None
 
     # Optional GST / Document / Mock overrides
-    document_type: Optional[str] = Field(default=None, description="FEE_RECEIPT, TAX_INVOICE, or BILL_OF_SUPPLY")
+    document_type: Optional[str] = Field(default=None, description="PAYMENT_ACKNOWLEDGEMENT, FEE_RECEIPT, TAX_INVOICE, or BILL_OF_SUPPLY")
+    subjects: Optional[str] = Field(default=None, max_length=255)
+    academic_year: Optional[str] = Field(default=None, max_length=50)
+    verification_status: Optional[str] = Field(default=None, max_length=150)
+    signature_label: Optional[str] = Field(default=None, max_length=150)
     is_gst_applicable: Optional[bool] = None
     gst_rate: Optional[Decimal] = Field(default=None, ge=0, le=50)
     is_interstate: bool = False

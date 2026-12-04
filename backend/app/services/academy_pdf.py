@@ -47,6 +47,10 @@ def generate_academy_receipt_pdf(
     sgst: Decimal,
     igst: Decimal,
     sac_code: str = "999293",
+    subjects: Optional[str] = None,
+    academic_year: Optional[str] = None,
+    verification_status: Optional[str] = None,
+    signature_label: Optional[str] = None,
     is_mock: bool = False,
 ) -> Tuple[str, str, bytes]:
     """
@@ -82,7 +86,7 @@ def generate_academy_receipt_pdf(
         c.drawCentredString(0, -18, "NOT FOR PRODUCTION ACCOUNTING")
         c.restoreState()
 
-    # Header Banner
+    # Header Banner with Academy Monogram
     navy = colors.HexColor("#0F2544")
     accent = colors.HexColor("#1D4ED8")
     slate = colors.HexColor("#475569")
@@ -92,25 +96,33 @@ def generate_academy_receipt_pdf(
     c.setFillColor(navy)
     c.rect(0, height - 38 * mm, width, 38 * mm, fill=1, stroke=0)
 
+    # Branded IA Monogram Badge
+    c.setFillColor(accent)
+    c.roundRect(18 * mm, height - 25 * mm, 13 * mm, 13 * mm, 3, fill=1, stroke=0)
     c.setFillColor(colors.white)
-    c.setFont("Helvetica-Bold", 20)
-    c.drawString(18 * mm, height - 16 * mm, academy_name)
+    c.setFont("Helvetica-Bold", 14)
+    c.drawCentredString(24.5 * mm, height - 20.5 * mm, "IA")
 
-    c.setFont("Helvetica", 9.5)
-    sub_y = height - 23 * mm
+    c.setFillColor(colors.white)
+    c.setFont("Helvetica-Bold", 19)
+    c.drawString(35 * mm, height - 16 * mm, academy_name)
+
+    c.setFont("Helvetica", 9)
+    sub_y = height - 22.5 * mm
     if academy_address:
-        c.drawString(18 * mm, sub_y, academy_address[:85])
-        sub_y -= 4.5 * mm
+        c.drawString(35 * mm, sub_y, academy_address[:75])
+        sub_y -= 4.2 * mm
     contact_line = []
     if academy_phone:
         contact_line.append(f"Phone: {academy_phone}")
     if is_gst_applicable and academy_gstin:
         contact_line.append(f"GSTIN: {academy_gstin}")
     if contact_line:
-        c.drawString(18 * mm, sub_y, "  |  ".join(contact_line))
+        c.drawString(35 * mm, sub_y, "  |  ".join(contact_line))
 
     doc_title = (
-        "TAX INVOICE" if document_type == "TAX_INVOICE"
+        "PAYMENT ACKNOWLEDGEMENT" if document_type == "PAYMENT_ACKNOWLEDGEMENT"
+        else "TAX INVOICE" if document_type == "TAX_INVOICE"
         else "BILL OF SUPPLY" if document_type == "BILL_OF_SUPPLY"
         else "OFFICIAL FEE RECEIPT"
     )
@@ -121,31 +133,36 @@ def generate_academy_receipt_pdf(
     c.drawRightString(width - 18 * mm, height - 28.5 * mm, f"Date: {payment_date}")
 
     # Student & Payment Meta Cards
-    y = height - 48 * mm
+    y = height - 46 * mm
     c.setFillColor(light_bg)
     c.setStrokeColor(border_col)
-    c.roundRect(18 * mm, y - 34 * mm, width - 36 * mm, 34 * mm, 4, fill=1, stroke=1)
+    c.roundRect(18 * mm, y - 42 * mm, width - 36 * mm, 42 * mm, 4, fill=1, stroke=1)
 
     c.setFillColor(navy)
     c.setFont("Helvetica-Bold", 10)
     c.drawString(23 * mm, y - 7 * mm, "STUDENT & ADMISSION DETAILS")
-    c.drawString(115 * mm, y - 7 * mm, "PAYMENT DETAILS")
+    c.drawString(112 * mm, y - 7 * mm, "PAYMENT DETAILS")
 
     c.setFillColor(colors.black)
-    c.setFont("Helvetica", 9.5)
-    c.drawString(23 * mm, y - 14 * mm, f"Student Name: {student_name}")
-    c.drawString(23 * mm, y - 20 * mm, f"Parent / Guardian: {parent_name}")
-    c.drawString(23 * mm, y - 26 * mm, f"IA Admission No: {ia_admission_number}")
-    c.drawString(23 * mm, y - 31.5 * mm, f"Class & Board: {class_board}")
+    c.setFont("Helvetica", 9)
+    c.drawString(23 * mm, y - 13.5 * mm, f"Student Name: {student_name}")
+    c.drawString(23 * mm, y - 19 * mm, f"Parent / Guardian: {parent_name}")
+    c.drawString(23 * mm, y - 24.5 * mm, f"Roll / Admission No: {ia_admission_number}")
+    c.drawString(23 * mm, y - 30 * mm, f"Class & Board: {class_board}")
+    c.drawString(23 * mm, y - 35.5 * mm, f"Subjects: {(subjects or 'Not Specified')[:38]}  |  Year: {academic_year or 'N/A'}")
 
-    c.drawString(115 * mm, y - 14 * mm, f"Installment No: #{installment_number}" if installment_number_authoritative else "Installment No: Not Provided")
-    c.drawString(115 * mm, y - 20 * mm, f"Payment Mode: {payment_method}")
-    c.drawString(115 * mm, y - 26 * mm, f"Txn Reference: {transaction_reference}")
+    ver_label = verification_status or (
+        "Cumulative Fee Sync (Acknowledgement)" if document_type == "PAYMENT_ACKNOWLEDGEMENT" else "Verified Payment"
+    )
+    c.drawString(112 * mm, y - 13.5 * mm, f"Installment No: #{installment_number}" if installment_number_authoritative else "Installment No: Cumulative Sync")
+    c.drawString(112 * mm, y - 19 * mm, f"Source / Mode: {payment_method}")
+    c.drawString(112 * mm, y - 24.5 * mm, f"Document Event Ref: {transaction_reference[:28]}")
     due_display = next_payment_due_date if next_payment_due_date else ("Paid in Full" if remaining_balance == Decimal("0.00") else "Not Provided")
-    c.drawString(115 * mm, y - 31.5 * mm, f"Next Due Date: {due_display}")
+    c.drawString(112 * mm, y - 30 * mm, f"Next Due Date: {due_display}")
+    c.drawString(112 * mm, y - 35.5 * mm, f"Verification: {ver_label[:34]}")
 
     # Fee & Tax Table
-    y = y - 46 * mm
+    y = y - 50 * mm
     c.setFillColor(navy)
     c.rect(18 * mm, y - 8 * mm, width - 36 * mm, 8 * mm, fill=1, stroke=0)
     c.setFillColor(colors.white)
@@ -223,14 +240,22 @@ def generate_academy_receipt_pdf(
     c.setFont("Helvetica", 8.5)
     c.drawString(23 * mm, y - 31.5 * mm, f"Payment Status: {payment_status_label}")
 
+    # Authorized Signature Section
+    c.setStrokeColor(border_col)
+    c.line(width - 78 * mm, 42 * mm, width - 18 * mm, 42 * mm)
+    c.setFillColor(navy)
+    c.setFont("Helvetica-Bold", 8.5)
+    c.drawRightString(width - 18 * mm, 37.5 * mm, signature_label or "Authorized Signatory (Pending Academy Approval)")
+
     # Footer
     c.setFillColor(slate)
     c.setFont("Helvetica", 8)
-    c.drawString(
-        18 * mm,
-        22 * mm,
-        "This is a computer-generated official receipt. Payment confirmed by Intellekt Academy and documented via DocuMind AI.",
+    footer_msg = (
+        "Payment Acknowledgement derived from cumulative fee_paid sync via DocuMind AI. Not an official tax/bank receipt."
+        if document_type == "PAYMENT_ACKNOWLEDGEMENT"
+        else "This is a computer-generated official receipt. Payment confirmed by Intellekt Academy and documented via DocuMind AI."
     )
+    c.drawString(18 * mm, 22 * mm, footer_msg)
     c.drawString(
         18 * mm,
         17 * mm,

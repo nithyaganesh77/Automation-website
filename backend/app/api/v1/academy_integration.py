@@ -105,6 +105,7 @@ def _allocate_invoice_number(db: Session, org_id: str, doc_type: str, is_mock: b
     """Transaction-safe sequential invoice/receipt numbering."""
     year = datetime.now(timezone.utc).strftime("%Y")
     prefix_map = {
+        "PAYMENT_ACKNOWLEDGEMENT": "ACK",
         "TAX_INVOICE": "INV",
         "BILL_OF_SUPPLY": "BOS",
         "FEE_RECEIPT": "RCP",
@@ -387,8 +388,8 @@ def record_academy_payment(
         gst_rate = Decimal("0.00")
 
     doc_type = req.document_type or ("TAX_INVOICE" if is_gst else "FEE_RECEIPT")
-    if doc_type not in ("FEE_RECEIPT", "TAX_INVOICE", "BILL_OF_SUPPLY"):
-        raise HTTPException(status_code=422, detail="document_type must be FEE_RECEIPT, TAX_INVOICE, or BILL_OF_SUPPLY.")
+    if doc_type not in ("PAYMENT_ACKNOWLEDGEMENT", "FEE_RECEIPT", "TAX_INVOICE", "BILL_OF_SUPPLY"):
+        raise HTTPException(status_code=422, detail="document_type must be PAYMENT_ACKNOWLEDGEMENT, FEE_RECEIPT, TAX_INVOICE, or BILL_OF_SUPPLY.")
     if not is_mock and (doc_type == "TAX_INVOICE" or is_gst) and (not cfg.accounting_verified or not cfg.gst_enabled):
         raise HTTPException(
             status_code=status.HTTP_412_PRECONDITION_FAILED,
@@ -521,6 +522,10 @@ def record_academy_payment(
             sgst=sgst_amt,
             igst=igst_amt,
             sac_code=cfg.sac_code,
+            subjects=req.subjects,
+            academic_year=req.academic_year,
+            verification_status=req.verification_status,
+            signature_label=req.signature_label,
             is_mock=is_mock,
         )
 
