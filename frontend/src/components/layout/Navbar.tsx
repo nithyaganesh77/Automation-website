@@ -64,11 +64,11 @@ export function Navbar({ sidebarOpen = true, onToggleSidebar }: NavbarProps) {
           </button>
         )}
 
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 shadow-xs">
+        <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700">
           <Building className="h-3.5 w-3.5 text-blue-600" />
-          <span>{user?.organization?.name || "DocuMind Enterprise"}</span>
+          <span>{user?.organization?.name || "Workspace"}</span>
         </div>
-        <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 font-bold border border-blue-200">
+        <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 font-semibold border border-blue-200">
           {user?.role || "Admin"}
         </span>
       </div>
@@ -77,10 +77,10 @@ export function Navbar({ sidebarOpen = true, onToggleSidebar }: NavbarProps) {
       <div className="flex items-center gap-3">
         <Link
           href="/upload"
-          className="hidden sm:flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-500 hover:to-blue-600 text-white text-xs font-semibold shadow-sm hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:scale-95 transition-all duration-200"
+          className="hidden sm:flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors"
         >
           <UploadCloud className="h-3.5 w-3.5" />
-          <span>Upload Bill</span>
+          <span>Upload</span>
         </Link>
         {/* Notifications Dropdown */}
         <div className="relative">
