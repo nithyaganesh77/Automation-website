@@ -53,6 +53,8 @@ export default function IntegrationsPage() {
   const [sacCode, setSacCode] = useState("999293");
   const [accountingVerified, setAccountingVerified] = useState(false);
   const [productionEnabled, setProductionEnabled] = useState(false);
+  const [acknowledgementVerified, setAcknowledgementVerified] = useState(false);
+  const [productionAckEnabled, setProductionAckEnabled] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
 
   const fetchAll = async () => {
@@ -76,6 +78,8 @@ export default function IntegrationsPage() {
         setSacCode(cfgRes.sac_code || "999293");
         setAccountingVerified(Boolean(cfgRes.accounting_verified));
         setProductionEnabled(Boolean(cfgRes.production_invoicing_enabled));
+        setAcknowledgementVerified(Boolean(cfgRes.acknowledgement_verified));
+        setProductionAckEnabled(Boolean(cfgRes.production_acknowledgements_enabled));
       }
     } catch (err) {
       console.error(err);
@@ -148,6 +152,8 @@ export default function IntegrationsPage() {
         gst_enabled: gstEnabled,
         default_gst_rate: gstEnabled ? Number(defaultGstRate) : 0,
         sac_code: sacCode,
+        acknowledgement_verified: acknowledgementVerified,
+        production_acknowledgements_enabled: productionAckEnabled,
         accounting_verified: accountingVerified,
         production_invoicing_enabled: productionEnabled,
       });
@@ -361,11 +367,16 @@ export default function IntegrationsPage() {
                       ) : (
                         dashboard.recent_receipts.map((r: any) => (
                           <tr key={r.id} className="hover:bg-slate-50/70">
-                            <td className="py-3 px-4 font-mono font-bold text-navy-900">{r.invoice_number}</td>
-                            <td className="py-3 px-4">Installment #{r.installment_number}</td>
-                            <td className="py-3 px-4 text-slate-600">{r.payment_date}</td>
+                            <td className="py-3 px-4 font-mono font-bold text-navy-900">
+                              <div>{r.invoice_number}</div>
+                              <span className="text-[10px] font-sans font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                                {r.document_type}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4">#{r.installment_number}</td>
+                            <td className="py-3 px-4 text-slate-600">{r.payment_date || r.payment_detection_timestamp || "Cumulative Sync"}</td>
                             <td className="py-3 px-4">
-                              <span className="font-semibold">{r.payment_method}</span> • <span className="font-mono text-slate-500">{r.transaction_reference}</span>
+                              <span className="font-semibold">{r.payment_method || "Fee Sync"}</span> • <span className="font-mono text-slate-500">{r.transaction_reference || r.automation_event_id || "Event"}</span>
                             </td>
                             <td className="py-3 px-4 text-right font-mono font-bold text-emerald-700">{formatCurrency(r.payment_amount)}</td>
                             <td className="py-3 px-4 text-right">
@@ -585,7 +596,38 @@ export default function IntegrationsPage() {
               )}
             </div>
 
+            <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2.5">
+              <p className="font-bold text-amber-950">1. Production Payment Acknowledgements (Cumulative fee_paid Sync)</p>
+              <div className="flex items-center gap-2">
+                <input
+                  id="ack-verified"
+                  type="checkbox"
+                  checked={acknowledgementVerified}
+                  onChange={(e) => {
+                    setAcknowledgementVerified(e.target.checked);
+                    if (!e.target.checked) setProductionAckEnabled(false);
+                  }}
+                />
+                <label htmlFor="ack-verified" className="font-semibold text-amber-950">
+                  Academy leadership has approved cumulative fee_paid Payment Acknowledgements.
+                </label>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  id="prod-ack-enabled"
+                  type="checkbox"
+                  disabled={!acknowledgementVerified}
+                  checked={productionAckEnabled}
+                  onChange={(e) => setProductionAckEnabled(e.target.checked)}
+                />
+                <label htmlFor="prod-ack-enabled" className={`font-bold ${acknowledgementVerified ? "text-amber-800" : "text-slate-400"}`}>
+                  Enable Live Payment Acknowledgements (mock_mode=false with PAYMENT_ACKNOWLEDGEMENT)
+                </label>
+              </div>
+            </div>
+
             <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200 space-y-2.5">
+              <p className="font-bold text-blue-950">2. Verified Official Payment Receipts &amp; Tax Invoices</p>
               <div className="flex items-center gap-2">
                 <input
                   id="acct-verified"
@@ -609,7 +651,7 @@ export default function IntegrationsPage() {
                   onChange={(e) => setProductionEnabled(e.target.checked)}
                 />
                 <label htmlFor="prod-enabled" className={`font-bold ${accountingVerified ? "text-emerald-800" : "text-slate-400"}`}>
-                  Enable Live Production Invoicing (Allows mock_mode=false requests from n8n)
+                  Enable Verified Official Receipt Issuance (Requires verified transaction reference &amp; payment date)
                 </label>
               </div>
             </div>

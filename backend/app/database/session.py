@@ -56,6 +56,7 @@ def check_db_health() -> dict:
                 alembic_rev = None
 
             prod_invoicing_enabled = False
+            prod_ack_enabled = False
             try:
                 cnt = conn.execute(
                     text("SELECT COUNT(*) FROM academy_integration_configs WHERE production_invoicing_enabled = TRUE")
@@ -63,6 +64,13 @@ def check_db_health() -> dict:
                 prod_invoicing_enabled = bool(cnt and int(cnt) > 0)
             except Exception:
                 prod_invoicing_enabled = False
+            try:
+                ack_cnt = conn.execute(
+                    text("SELECT COUNT(*) FROM academy_integration_configs WHERE production_acknowledgements_enabled = TRUE")
+                ).scalar()
+                prod_ack_enabled = bool(ack_cnt and int(ack_cnt) > 0)
+            except Exception:
+                prod_ack_enabled = False
 
             storage_stats = {}
             if dialect == "postgresql":
@@ -87,6 +95,7 @@ def check_db_health() -> dict:
                 "is_production": dialect == "postgresql",
                 "alembic_revision": alembic_rev,
                 "pdf_storage": "postgresql_bytea" if dialect == "postgresql" else "sqlite_blob_and_disk",
+                "academy_production_acknowledgements_enabled": prod_ack_enabled,
                 "academy_production_invoicing_enabled": prod_invoicing_enabled,
                 "pool_size": getattr(engine.pool, "size", lambda: None)() if hasattr(engine.pool, "size") else None,
                 **({"storage": storage_stats} if storage_stats else {}),

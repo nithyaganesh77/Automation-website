@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import List, Optional
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Any, Dict, List, Optional
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 # =====================================================================
@@ -43,6 +43,8 @@ class AcademyConfigUpdate(BaseModel):
     gst_enabled: Optional[bool] = None
     default_gst_rate: Optional[Decimal] = Field(default=None, ge=0, le=50)
     sac_code: Optional[str] = None
+    acknowledgement_verified: Optional[bool] = None
+    production_acknowledgements_enabled: Optional[bool] = None
     accounting_verified: Optional[bool] = None
     production_invoicing_enabled: Optional[bool] = None
 
@@ -60,40 +62,133 @@ class AcademyConfigOut(BaseModel):
     gst_enabled: bool
     default_gst_rate: Decimal
     sac_code: str
+    acknowledgement_verified: bool = False
+    production_acknowledgements_enabled: bool = False
     accounting_verified: bool
     production_invoicing_enabled: bool
     verified_at: Optional[datetime] = None
 
 
 # =====================================================================
-# Intellekt Academy Payment & Receipt Schemas
+# Intellekt Academy Payment & Acknowledgement Schemas
 # =====================================================================
 class AcademyPaymentRequest(BaseModel):
-    academy_name: str = Field(..., min_length=2, max_length=255)
+    model_config = ConfigDict(populate_by_name=True)
+
+    academy_name: Optional[str] = Field(default=None, min_length=2, max_length=255)
     student_name: str = Field(..., min_length=2, max_length=255)
-    parent_name: str = Field(..., min_length=2, max_length=255)
-    ia_admission_number: str = Field(..., min_length=2, max_length=100)
-    class_board: str = Field(..., min_length=2, max_length=150)
+    parent_name: Optional[str] = Field(default=None, max_length=255)
+
+    # Identifiers (legacy ia_admission_number OR roll_number)
+    ia_admission_number: Optional[str] = Field(default=None, min_length=2, max_length=100)
+    roll_number: Optional[str] = Field(default=None, min_length=2, max_length=100)
+
+    # Academic info (legacy class_board OR split class + board)
+    class_board: Optional[str] = Field(default=None, min_length=2, max_length=150)
+    board: Optional[str] = Field(default=None, max_length=100)
+    student_class: Optional[str] = Field(default=None, max_length=100)
+    subjects: Optional[str] = Field(default=None, max_length=255)
+    academic_year: Optional[str] = Field(default=None, max_length=50)
+
+    # Amounts (supports both cumulative fee_paid fields and legacy fields)
     total_agreed_fee: Decimal = Field(..., gt=0)
+    previously_paid_amount: Optional[Decimal] = Field(default=None, ge=0)
     payment_amount: Decimal = Field(..., gt=0)
     total_paid_amount: Decimal = Field(..., gt=0)
     remaining_balance: Decimal = Field(..., ge=0)
-    payment_method: str = Field(..., min_length=2, max_length=50)
-    transaction_reference: str = Field(..., min_length=2, max_length=150)
+
+    # Payment / automation event metadata (optional for Payment Acknowledgements)
+    payment_method: Optional[str] = Field(default=None, max_length=50)
+    transaction_reference: Optional[str] = Field(default=None, max_length=150)
+    automation_event_id: Optional[str] = Field(default=None, max_length=150)
     installment_number: Optional[int] = Field(default=None, ge=1)
-    payment_date: str = Field(..., min_length=8, max_length=50)
+    payment_date: Optional[str] = Field(default=None, max_length=50)
+    payment_detection_timestamp: Optional[str] = Field(default=None, max_length=64)
     next_payment_due_date: Optional[str] = None
 
-    # Optional GST / Document / Mock overrides
-    document_type: Optional[str] = Field(default=None, description="PAYMENT_ACKNOWLEDGEMENT, FEE_RECEIPT, TAX_INVOICE, or BILL_OF_SUPPLY")
-    subjects: Optional[str] = Field(default=None, max_length=255)
-    academic_year: Optional[str] = Field(default=None, max_length=50)
+    # Document classification & verification
+    document_type: Optional[str] = Field(
+        default=None,
+        description="PAYMENT_ACKNOWLEDGEMENT, FEE_RECEIPT, VERIFIED_OFFICIAL_RECEIPT, TAX_INVOICE, BILL_OF_SUPPLY, or TEST_RECEIPT",
+    )
     verification_status: Optional[str] = Field(default=None, max_length=150)
     signature_label: Optional[str] = Field(default=None, max_length=150)
     is_gst_applicable: Optional[bool] = None
     gst_rate: Optional[Decimal] = Field(default=None, ge=0, le=50)
     is_interstate: bool = False
     mock_mode: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_inputs(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        d: Dict[str, Any] = dict(data)
+
+        # Normalize fee field aliases from cumulative fee_paid integration
+        if d.get("payment_amount") is None and d.get("newly_detected_payment_amount") is not None:
+            d["payment_amount"] = d["newly_detected_payment_amount"]
+        if d.get("total_paid_amount") is None and d.get("cumulative_paid_amount") is not None:
+            d["total_paid_amount"] = d["cumulative_paid_amount"]
+        if d.get("remaining_balance") is None and d.get("pending_balance") is not None:
+            d["remaining_balance"] = d["pending_balance"]
+        if d.get("next_payment_due_date") is None and d.get("next_due_date") is not None:
+            d["next_payment_due_date"] = d["next_due_date"]
+
+        # Normalize student_class alias ('class' / 'class_name')
+        if not d.get("student_class"):
+            d["student_class"] = d.get("class") or d.get("class_name")
+
+        # Require roll_number or ia_admission_number
+        if not d.get("ia_admission_number") and d.get("roll_number"):
+            d["ia_admission_number"] = d["roll_number"]
+        elif not d.get("roll_number") and d.get("ia_admission_number"):
+            d["roll_number"] = d["ia_admission_number"]
+
+        if not d.get("ia_admission_number"):
+            raise ValueError("Either ia_admission_number or roll_number is required.")
+
+        # Build class_board when split class + board are supplied
+        if not d.get("class_board"):
+            parts = [p.strip() for p in (d.get("student_class"), d.get("board")) if isinstance(p, str) and p.strip()]
+            if parts:
+                d["class_board"] = " - ".join(parts)
+            else:
+                raise ValueError("Either class_board or student_class/board is required.")
+
+        # Normalize human-readable document_type strings cleanly
+        raw_dt = d.get("document_type")
+        if isinstance(raw_dt, str) and raw_dt.strip():
+            norm = raw_dt.strip().upper().replace(" ", "_").replace("-", "_")
+            alias_map = {
+                "PAYMENT_ACKNOWLEDGEMENT": "PAYMENT_ACKNOWLEDGEMENT",
+                "ACKNOWLEDGEMENT": "PAYMENT_ACKNOWLEDGEMENT",
+                "VERIFIED_OFFICIAL_PAYMENT_RECEIPT": "FEE_RECEIPT",
+                "VERIFIED_OFFICIAL_RECEIPT": "FEE_RECEIPT",
+                "OFFICIAL_RECEIPT": "FEE_RECEIPT",
+                "FEE_RECEIPT": "FEE_RECEIPT",
+                "TAX_INVOICE": "TAX_INVOICE",
+                "BILL_OF_SUPPLY": "BILL_OF_SUPPLY",
+                "TEST_RECEIPT": "TEST_RECEIPT",
+            }
+            d["document_type"] = alias_map.get(norm, norm)
+            if d["document_type"] == "TEST_RECEIPT":
+                d["mock_mode"] = True
+
+        # Treat blank optional strings as None (never fabricate placeholders)
+        for opt_field in (
+            "parent_name",
+            "payment_method",
+            "transaction_reference",
+            "automation_event_id",
+            "payment_date",
+            "payment_detection_timestamp",
+            "next_payment_due_date",
+        ):
+            if isinstance(d.get(opt_field), str) and not d[opt_field].strip():
+                d[opt_field] = None
+
+        return d
 
 
 class AcademyPaymentResponse(BaseModel):
@@ -104,11 +199,16 @@ class AcademyPaymentResponse(BaseModel):
     invoice_number: str
     document_type: str
     student_ia_number: str
-    payment_reference: str
+    roll_number: Optional[str] = None
+    payment_reference: Optional[str] = None
+    automation_event_id: Optional[str] = None
+    previously_paid_amount: Optional[Decimal] = None
     amount_paid: Decimal
     total_paid: Decimal
     remaining_balance: Decimal
     installment_number: int
+    verification_status: Optional[str] = None
+    payment_detection_timestamp: Optional[str] = None
     is_gst_applicable: bool
     taxable_amount: Decimal
     cgst: Decimal
@@ -124,13 +224,19 @@ class AcademyReceiptSummaryOut(BaseModel):
     invoice_number: str
     document_type: str
     installment_number: int
+    previously_paid_amount: Optional[Decimal] = None
     payment_amount: Decimal
     total_paid_snapshot: Decimal
     remaining_balance_snapshot: Decimal
-    payment_method: str
-    transaction_reference: str
-    payment_date: str
+    payment_method: Optional[str] = None
+    transaction_reference: Optional[str] = None
+    automation_event_id: Optional[str] = None
+    payment_date: Optional[str] = None
+    payment_detection_timestamp: Optional[str] = None
     next_payment_due_date: Optional[str] = None
+    verification_status: Optional[str] = None
+    subjects: Optional[str] = None
+    academic_year: Optional[str] = None
     is_gst_applicable: bool
     is_mock: bool
     pdf_download_url: str
@@ -142,10 +248,15 @@ class StudentFeeAccountOut(BaseModel):
 
     id: str
     ia_admission_number: str
+    roll_number: Optional[str] = None
     academy_name: str
     student_name: str
-    parent_name: str
+    parent_name: Optional[str] = None
     class_board: str
+    board: Optional[str] = None
+    student_class: Optional[str] = None
+    subjects: Optional[str] = None
+    academic_year: Optional[str] = None
     total_agreed_fee: Decimal
     total_paid_amount: Decimal
     remaining_balance: Decimal
@@ -170,3 +281,17 @@ class AcademyDashboardResponse(BaseModel):
     receipt_count: int
     students: List[StudentFeeAccountOut]
     recent_receipts: List[AcademyReceiptSummaryOut]
+
+
+class AcademyRetentionPurgeRequest(BaseModel):
+    mock_mode: bool = True
+    older_than_days: int = Field(default=30, ge=0, le=3650)
+    confirm_purge: bool = False
+
+
+class AcademyRetentionPurgeResponse(BaseModel):
+    status: str
+    mock_mode: bool
+    deleted_students: int
+    deleted_receipts: int
+    deleted_pdf_blobs: int

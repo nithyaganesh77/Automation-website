@@ -544,3 +544,224 @@ def test_bytea_persistence_after_disk_deletion_and_optional_installment(client, 
     assert pdf_resp.status_code == 200
     assert pdf_resp.content.startswith(b"%PDF-")
     assert hashlib.sha256(pdf_resp.content).hexdigest() == blob.sha256
+
+
+def test_cumulative_payment_acknowledgement_three_doc_types_retention_and_masking(client, test_org_and_admin, db_session):
+    """
+    Covers the cumulative fee_paid integration update:
+    - Initial & subsequent Payment Acknowledgements without txn ref or payment_date.
+    - Separate production gating (Payment Acknowledgements vs Verified Official Receipts vs Test Receipt).
+    - Event-ID idempotency & continuity mismatch rejection.
+    - PDF text inspection + authorized retention/deletion + PII masking in AuditLog.
+    """
+    import fitz
+    from app.models.all_models import AcademyPaymentReceipt, AcademyPdfBlob, AuditLog
+
+    admin_headers = {"Authorization": f"Bearer {test_org_and_admin['token']}"}
+    key_resp = client.post(
+        "/api/v1/api-keys",
+        headers=admin_headers,
+        json={"name": "Cumulative Fee Sync Key", "scopes": ["academy:read", "academy:write"]},
+    )
+    api_key = key_resp.json()["api_key"]
+    n8n_headers = {"X-API-Key": api_key}
+
+    # 1. Production Payment Acknowledgement blocked (412) until acknowledgement_verified + production_acknowledgements_enabled
+    blocked_ack = client.post(
+        "/api/v1/integrations/academy/payments",
+        headers=n8n_headers,
+        json={
+            "student_name": "Meera Nair",
+            "roll_number": "ROLL-2026-101",
+            "board": "CBSE",
+            "class": "Class 10",
+            "subjects": "Math, Science",
+            "academic_year": "2026-27",
+            "total_agreed_fee": 30000,
+            "previously_paid_amount": 0,
+            "newly_detected_payment_amount": 10000,
+            "cumulative_paid_amount": 10000,
+            "pending_balance": 20000,
+            "next_due_date": "2027-01-10",
+            "automation_event_id": "evt-live-ack-001",
+            "payment_detection_timestamp": "2026-12-04T18:30:00Z",
+            "verification_status": "Cumulative Fee Sync (Pending Verification)",
+            "document_type": "Payment Acknowledgement",
+            "mock_mode": False,
+        },
+    )
+    assert blocked_ack.status_code == 412
+
+    # 2. Test Receipt document_type="Test Receipt" runs cleanly in isolated test ledger with watermark
+    test_doc = client.post(
+        "/api/v1/integrations/academy/payments",
+        headers=n8n_headers,
+        json={
+            "student_name": "Test Student",
+            "roll_number": "ROLL-TEST-99",
+            "board": "ICSE",
+            "class": "Class 9",
+            "total_agreed_fee": 20000,
+            "previously_paid_amount": 0,
+            "newly_detected_payment_amount": 5000,
+            "cumulative_paid_amount": 5000,
+            "pending_balance": 15000,
+            "automation_event_id": "evt-test-rcp-1",
+            "document_type": "Test Receipt",
+        },
+    )
+    assert test_doc.status_code == 200
+    assert test_doc.json()["mock_mode"] is True
+    assert test_doc.json()["document_type"] == "TEST_RECEIPT"
+    assert test_doc.json()["invoice_number"].startswith("MOCK-TST-")
+
+    # 3. Enable ONLY live Payment Acknowledgements (keep Verified Official Receipts DISABLED)
+    cfg_patch = client.patch(
+        "/api/v1/integrations/academy/config",
+        headers=admin_headers,
+        json={"acknowledgement_verified": True, "production_acknowledgements_enabled": True},
+    )
+    assert cfg_patch.status_code == 200
+    assert cfg_patch.json()["production_acknowledgements_enabled"] is True
+    assert cfg_patch.json()["production_invoicing_enabled"] is False
+
+    # Official receipt must STILL be rejected (412) because accounting_verified / production_invoicing_enabled is False
+    official_blocked = client.post(
+        "/api/v1/integrations/academy/payments",
+        headers=n8n_headers,
+        json={
+            "student_name": "Meera Nair",
+            "roll_number": "ROLL-2026-101",
+            "board": "CBSE",
+            "class": "Class 10",
+            "total_agreed_fee": 30000,
+            "payment_amount": 10000,
+            "total_paid_amount": 10000,
+            "remaining_balance": 20000,
+            "payment_method": "UPI",
+            "transaction_reference": "UTR-998877",
+            "payment_date": "2026-12-04",
+            "document_type": "Verified Official Payment Receipt",
+            "mock_mode": False,
+        },
+    )
+    assert official_blocked.status_code == 412
+
+    # 4. Initial live Payment Acknowledgement without transaction_reference or exact payment_date
+    ack1_payload = {
+        "student_name": "Meera Nair",
+        "roll_number": "ROLL-2026-101",
+        "board": "CBSE",
+        "class": "Class 10",
+        "subjects": "Mathematics, Science",
+        "academic_year": "2026-27",
+        "total_agreed_fee": 30000,
+        "previously_paid_amount": 0,
+        "newly_detected_payment_amount": 10000,
+        "cumulative_paid_amount": 10000,
+        "pending_balance": 20000,
+        "next_due_date": "2027-01-10",
+        "automation_event_id": "evt-live-ack-001",
+        "payment_detection_timestamp": "2026-12-04T18:30:00Z",
+        "verification_status": "Pending Official Receipt",
+        "document_type": "Payment Acknowledgement",
+        "mock_mode": False,
+    }
+    ack1 = client.post("/api/v1/integrations/academy/payments", headers=n8n_headers, json=ack1_payload)
+    assert ack1.status_code == 200, ack1.text
+    a1 = ack1.json()
+    assert a1["duplicate"] is False
+    assert a1["document_type"] == "PAYMENT_ACKNOWLEDGEMENT"
+    assert a1["invoice_number"].startswith("IA-ACK-")
+    assert a1["payment_reference"] is None
+    assert a1["automation_event_id"] == "evt-live-ack-001"
+    assert float(a1["previously_paid_amount"]) == 0.0
+    assert float(a1["amount_paid"]) == 10000.0
+    assert float(a1["remaining_balance"]) == 20000.0
+
+    # Verify PDF text labeling & non-fabrication
+    pdf1_resp = client.get(a1["pdf_download_url"])
+    assert pdf1_resp.status_code == 200
+    doc1 = fitz.open(stream=pdf1_resp.content, filetype="pdf")
+    txt1 = "\n".join(p.get_text() for p in doc1)
+    doc1.close()
+    assert "PAYMENT ACKNOWLEDGEMENT" in txt1
+    assert "ROLL-2026-101" in txt1
+    assert "Mathematics, Science" in txt1
+    assert "2026-27" in txt1
+    assert "Partially Paid" in txt1
+
+    # Duplicate request with same automation_event_id returns existing document cleanly
+    ack1_dup = client.post(
+        "/api/v1/integrations/academy/payments",
+        headers={**n8n_headers, "Idempotency-Key": "evt-live-ack-001"},
+        json=ack1_payload,
+    )
+    assert ack1_dup.status_code == 200
+    assert ack1_dup.json()["duplicate"] is True
+    assert ack1_dup.json()["document_id"] == a1["document_id"]
+
+    # 5. Subsequent live Payment Acknowledgement
+    ack2 = client.post(
+        "/api/v1/integrations/academy/payments",
+        headers={**n8n_headers, "Idempotency-Key": "evt-live-ack-002"},
+        json={
+            **ack1_payload,
+            "previously_paid_amount": 10000,
+            "newly_detected_payment_amount": 20000,
+            "cumulative_paid_amount": 30000,
+            "pending_balance": 0,
+            "next_due_date": None,
+            "automation_event_id": "evt-live-ack-002",
+            "payment_detection_timestamp": "2027-01-10T10:00:00Z",
+        },
+    )
+    assert ack2.status_code == 200
+    assert float(ack2.json()["remaining_balance"]) == 0.0
+
+    # Verify PII masking in AuditLog entries (no unmasked roll number stored in log details)
+    audit_rows = (
+        db_session.query(AuditLog)
+        .filter(AuditLog.organization_id == test_org_and_admin["org"].id)
+        .all()
+    )
+    assert any(
+        isinstance(row.details, dict)
+        and row.details.get("student_ref_masked") == "RO***01"
+        for row in audit_rows
+    )
+
+    # 6. Authorized Official Receipt enabled AFTER accounting approval still rejects missing payment evidence (422)
+    client.patch(
+        "/api/v1/integrations/academy/config",
+        headers=admin_headers,
+        json={"accounting_verified": True, "production_invoicing_enabled": True},
+    )
+    missing_evidence = client.post(
+        "/api/v1/integrations/academy/payments",
+        headers={**n8n_headers, "Idempotency-Key": "evt-missing-ev"},
+        json={
+            "student_name": "No Proof",
+            "roll_number": "ROLL-NOPROOF-1",
+            "board": "CBSE",
+            "class": "Class 12",
+            "total_agreed_fee": 15000,
+            "payment_amount": 15000,
+            "total_paid_amount": 15000,
+            "remaining_balance": 0,
+            "automation_event_id": "evt-missing-ev",
+            "document_type": "FEE_RECEIPT",
+            "mock_mode": False,
+        },
+    )
+    assert missing_evidence.status_code == 422
+
+    # 7. Authorized Retention / Deletion removes mock test student + cascaded PDF blobs cleanly
+    del_unconfirmed = client.delete("/api/v1/integrations/academy/students/ROLL-TEST-99?mock_mode=true", headers=admin_headers)
+    assert del_unconfirmed.status_code == 400
+    del_ok = client.delete(
+        "/api/v1/integrations/academy/students/ROLL-TEST-99?mock_mode=true&confirm_delete=true",
+        headers=admin_headers,
+    )
+    assert del_ok.status_code == 200
+    assert db_session.query(AcademyPdfBlob).filter(AcademyPdfBlob.receipt_id == test_doc.json()["document_id"]).first() is None

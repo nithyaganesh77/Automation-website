@@ -71,3 +71,15 @@ Interactive Swagger documentation is available at `/docs` when running the backe
 - `GET /api/v1/settings/audit-logs`: Immutable log of all system and user operations.
 - `GET /api/v1/notifications`: In-app reviewer alerts and task notifications.
 
+---
+
+## 9. Intellekt Academy Integration & API Keys
+See [ACADEMY_INTEGRATION_API.md](ACADEMY_INTEGRATION_API.md) for full request/response contracts, cumulative `fee_paid` Payment Acknowledgements, Verified Official Receipts, Test Receipts, and retention endpoints:
+- `POST /api/v1/integrations/academy/payments`: Generate a Payment Acknowledgement (`PAYMENT_ACKNOWLEDGEMENT`), Verified Official Receipt (`FEE_RECEIPT`, `TAX_INVOICE`, `BILL_OF_SUPPLY`), or Test Receipt (`TEST_RECEIPT` / `mock_mode=true`).
+- `GET /api/v1/integrations/academy/students/{ia_admission_number}/history`: Retrieve student balance summary and receipt/acknowledgement history.
+- `GET /api/v1/integrations/academy/documents/{document_id}/pdf`: Download stored PDF from PostgreSQL `BYTEA` using an expiring `?token=`, `X-API-Key`, or admin `Bearer` JWT.
+- `GET /api/v1/integrations/academy/dashboard`: Dashboard summary for mock or live Academy ledgers.
+- `GET` / `PATCH /api/v1/integrations/academy/config`: Manage separate production gating for Payment Acknowledgements vs Verified Official Receipts.
+- `DELETE /api/v1/integrations/academy/students/{ia_admission_number}` & `POST /api/v1/integrations/academy/retention/purge`: Admin retention and deletion controls.
+- `POST` / `GET` / `DELETE /api/v1/api-keys`: Scoped API key management.
+
