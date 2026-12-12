@@ -95,15 +95,18 @@ The security suite covers login throttling, upload signature rejection, safe fil
 | Storage and background jobs | Neon PostgreSQL (BYTEA PDF blobs, Alembic migrations) or SQLite (dev), Redis, MinIO, Qdrant, Celery |
 | Hosting | Cloudflare Workers for the frontend and Render for the API |
 
-### Intellekt Academy Integration & API Keys
+### Intellekt Academy Production Integration
 
-- **Integrations Console**: Manage scoped external application API keys (`academy:read`, `academy:write`) and inspect student fee ledgers, receipts, and outstanding balances at `/integrations`.
+- **Role Separation**: Intellekt Academy Admissions (hosted on Railway with GenieCampus read-only PostgreSQL, Google People API, and direct Meta WhatsApp Cloud API) handles student eligibility, cumulative `fee_paid` polling, contacts, and WhatsApp delivery. DocuMind AI handles scoped API authentication, transaction-safe acknowledgement numbering (`IA-ACK-2026-XXXX`), `Decimal` balance validation, idempotency, A4 Unicode `₹` PDF generation, and permanent PostgreSQL `BYTEA` PDF storage.
+- **Integrations Console**: Manage scoped API keys (`academy:read`, `academy:write`), search production vs. mock student acknowledgements, and configure Academy settings at `/integrations`.
 - **Academy API Endpoints**:
-  - `POST /api/v1/integrations/academy/payments` — Records mock (`mock_mode=true`) or live fee payments with `Decimal` financial validation, duplicate prevention (`Idempotency-Key` + `transaction_reference`), conflict detection (`409`), and ReportLab PDF receipt generation stored in PostgreSQL `BYTEA`.
-  - `GET /api/v1/integrations/academy/students/{ia_admission_number}/history` — Returns student fee account summaries and installment receipt history.
-  - `GET /api/v1/integrations/academy/documents/{document_id}/pdf` — Serves stored PDFs via expiring signed URLs or `X-API-Key` authentication with SHA-256 verification.
+  - `POST /api/v1/integrations/academy/payments` — Issues idempotent `PAYMENT_ACKNOWLEDGEMENT` (active in production), `TEST_RECEIPT` / `mock_mode=true`, or `FEE_RECEIPT`/`TAX_INVOICE` (locked until accounting verification).
+  - `GET /api/v1/integrations/academy/students/{ia_admission_number}/history` — Returns student fee account summaries and acknowledgement history.
+  - `GET /api/v1/integrations/academy/documents/{document_id}/pdf` — Serves stored PDFs from PostgreSQL `BYTEA` via `X-API-Key`, expiring `?token=`, or Admin JWT with SHA-256 integrity checks.
+  - `GET /api/v1/integrations/academy/dashboard` & `GET`/`PATCH /api/v1/integrations/academy/config` — Production/mock dashboard summaries and verification toggles.
   - `POST /api/v1/api-keys`, `GET /api/v1/api-keys`, `DELETE /api/v1/api-keys/{key_id}` — Admin API key lifecycle management.
-- **Render Production Requirements**: `DATABASE_URL` (Neon PostgreSQL), `JWT_SECRET_KEY` (>= 64 chars), `ENVIRONMENT=production`, `PUBLIC_API_BASE_URL`. SQLite fallback and default demo credentials are blocked when `ENVIRONMENT=production` or on Render.
+- **Full Integration & Operations Guide**: See [docs/api/ACADEMY_INTEGRATION_API.md](docs/api/ACADEMY_INTEGRATION_API.md).
+- **Render Production Requirements**: `DATABASE_URL` (Neon PostgreSQL), `JWT_SECRET_KEY` (>= 64 chars), `ENVIRONMENT=production`, `PUBLIC_API_BASE_URL`. SQLite fallback and default demo credentials are blocked in production.
 
 The backend lives in `backend/app/`, with agents in `backend/app/agents/`, versioned endpoints in `backend/app/api/v1/`, and tests in `backend/tests/`. The web application lives in `frontend/src/`. Deployment configuration is in `worker.js`, `wrangler.jsonc`, `render.yaml`, and `docker-compose.yml`.
 

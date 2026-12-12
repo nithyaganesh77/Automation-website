@@ -23,8 +23,10 @@ import { formatCurrency } from "@/lib/utils";
 
 export default function IntegrationsPage() {
   const [activeTab, setActiveTab] = useState<"academy" | "apikeys" | "config">("academy");
-  const [mockMode, setMockMode] = useState(true);
+  const [mockMode, setMockMode] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [yearFilter, setYearFilter] = useState("ALL");
 
   // Dashboard Data
   const [dashboard, setDashboard] = useState<any>(null);
@@ -48,6 +50,7 @@ export default function IntegrationsPage() {
   const [academyGstin, setAcademyGstin] = useState("");
   const [academyAddress, setAcademyAddress] = useState("");
   const [academyPhone, setAcademyPhone] = useState("");
+  const [academyEmail, setAcademyEmail] = useState("");
   const [gstEnabled, setGstEnabled] = useState(false);
   const [defaultGstRate, setDefaultGstRate] = useState("0");
   const [sacCode, setSacCode] = useState("999293");
@@ -73,6 +76,7 @@ export default function IntegrationsPage() {
         setAcademyGstin(cfgRes.academy_gstin || "");
         setAcademyAddress(cfgRes.academy_address || "");
         setAcademyPhone(cfgRes.academy_phone || "");
+        setAcademyEmail(cfgRes.academy_email || "");
         setGstEnabled(Boolean(cfgRes.gst_enabled));
         setDefaultGstRate(String(cfgRes.default_gst_rate ?? 0));
         setSacCode(cfgRes.sac_code || "999293");
@@ -120,7 +124,7 @@ export default function IntegrationsPage() {
   };
 
   const handleRevokeKey = async (id: string) => {
-    if (!confirm("Revoke this API key? Any n8n workflow using it will immediately stop authenticating.")) return;
+    if (!confirm("Revoke this API key? Any Intellekt Academy Admissions service using it will immediately stop authenticating.")) return;
     try {
       await api.delete(`/api-keys/${id}`);
       await fetchAll();
@@ -149,6 +153,7 @@ export default function IntegrationsPage() {
         academy_gstin: academyGstin || null,
         academy_address: academyAddress || null,
         academy_phone: academyPhone || null,
+        academy_email: academyEmail || null,
         gst_enabled: gstEnabled,
         default_gst_rate: gstEnabled ? Number(defaultGstRate) : 0,
         sac_code: sacCode,
@@ -184,23 +189,15 @@ export default function IntegrationsPage() {
         <div>
           <h1 className="text-2xl font-bold text-navy-900 tracking-tight flex items-center gap-2.5">
             <Plug className="h-6 w-6 text-blue-600" />
-            Integrations &amp; Intellekt Academy Billing
+            Intellekt Academy Document Console
           </h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Manage Intellekt Academy student receipts, installment balances, n8n API keys, and verified GST accounting rules.
+            Production payment acknowledgements, downloadable PDFs, scoped API keys, and verification settings for Intellekt Academy Admissions.
           </p>
         </div>
 
         {/* Live vs Mock Mode Toggle */}
         <div className="flex items-center gap-2 bg-white p-1.5 rounded-xl border border-slate-200 shadow-sm">
-          <button
-            onClick={() => setMockMode(true)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${
-              mockMode ? "bg-amber-500 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
-            }`}
-          >
-            <FlaskConical className="h-3.5 w-3.5" /> Mock / Test Ledger
-          </button>
           <button
             onClick={() => setMockMode(false)}
             className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${
@@ -209,24 +206,39 @@ export default function IntegrationsPage() {
           >
             <ShieldCheck className="h-3.5 w-3.5" /> Live Production Ledger
           </button>
+          <button
+            onClick={() => setMockMode(true)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${
+              mockMode ? "bg-amber-500 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            <FlaskConical className="h-3.5 w-3.5" /> Mock / Test Ledger
+          </button>
         </div>
       </div>
 
-      {/* Production Verification Notice Banner */}
-      {config && !config.production_invoicing_enabled && (
-        <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
-            <span>
-              <strong>Production invoicing is currently paused</strong> until you verify your Academy GST &amp; accounting configuration.
-              Mock / Test mode (<code className="bg-amber-100 px-1 rounded">mock_mode: true</code>) is active for safe n8n testing.
+      {/* Production Status Banner */}
+      {config && (
+        <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 text-xs flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-bold ${
+              config.production_acknowledgements_enabled ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
+            }`}>
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Payment Acknowledgements: {config.production_acknowledgements_enabled ? "Production Active (IA-ACK)" : "Paused"}
+            </span>
+            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-bold ${
+              config.production_invoicing_enabled ? "bg-blue-100 text-blue-800" : "bg-slate-200 text-slate-700"
+            }`}>
+              <AlertTriangle className="h-3.5 w-3.5" />
+              Official Tax Invoices &amp; Accounting Receipts: {config.production_invoicing_enabled ? "Enabled" : "Disabled Until Approved"}
             </span>
           </div>
           <button
             onClick={() => setActiveTab("config")}
-            className="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-bold shrink-0 hover:bg-amber-500"
+            className="px-3 py-1.5 rounded-lg bg-navy-900 text-white font-bold shrink-0 hover:bg-navy-800"
           >
-            Review Settings
+            Configure
           </button>
         </div>
       )}
@@ -234,9 +246,9 @@ export default function IntegrationsPage() {
       {/* Navigation Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
         {[
-          { id: "academy", label: "Intellekt Academy Billing", icon: GraduationCap },
-          { id: "apikeys", label: "API Keys (for n8n)", icon: KeyRound },
-          { id: "config", label: "Accounting & GST Verification", icon: ShieldCheck },
+          { id: "academy", label: "Payment Acknowledgements", icon: GraduationCap },
+          { id: "apikeys", label: "API Keys", icon: KeyRound },
+          { id: "config", label: "Academy & Verification Settings", icon: ShieldCheck },
         ].map((t) => (
           <button
             key={t.id}
@@ -266,72 +278,137 @@ export default function IntegrationsPage() {
               {/* KPIs */}
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                 <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-sm">
-                  <p className="text-xs font-semibold text-slate-500 uppercase">Students Enrolled</p>
-                  <p className="text-2xl font-extrabold text-navy-900 mt-1">{dashboard.total_students}</p>
-                  <span className="text-[11px] text-slate-400">{dashboard.receipt_count} receipts generated</span>
+                  <p className="text-xs font-semibold text-slate-500 uppercase">Acknowledgements ({mockMode ? "Test" : "Production"})</p>
+                  <p className="text-2xl font-extrabold text-navy-900 mt-1">{dashboard.receipt_count}</p>
+                  <span className="text-[11px] text-slate-400">{dashboard.total_students} student account(s)</span>
                 </div>
                 <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-sm">
-                  <p className="text-xs font-semibold text-slate-500 uppercase">Total Agreed Fees</p>
+                  <p className="text-xs font-semibold text-slate-500 uppercase">Agreed Fees (Accounts)</p>
                   <p className="text-2xl font-extrabold text-navy-900 mt-1">{formatCurrency(dashboard.total_agreed_fees)}</p>
+                  <span className="text-[11px] text-slate-400">Deduped per student</span>
                 </div>
                 <div className="p-5 bg-white rounded-2xl border border-emerald-200 shadow-sm">
-                  <p className="text-xs font-semibold text-emerald-700 uppercase">Total Collected</p>
+                  <p className="text-xs font-semibold text-emerald-700 uppercase">Cumulative Paid Observed</p>
                   <p className="text-2xl font-extrabold text-emerald-700 mt-1">{formatCurrency(dashboard.total_collected)}</p>
+                  <span className="text-[11px] text-slate-400">Non-double-counted cumulative total</span>
                 </div>
                 <div className="p-5 bg-white rounded-2xl border border-amber-200 shadow-sm">
-                  <p className="text-xs font-semibold text-amber-700 uppercase">Outstanding Balance</p>
+                  <p className="text-xs font-semibold text-amber-700 uppercase">Remaining Balance</p>
                   <p className="text-2xl font-extrabold text-amber-700 mt-1">{formatCurrency(dashboard.total_outstanding)}</p>
                 </div>
+              </div>
+
+              {/* Search & Academic Year Filter */}
+              <div className="flex flex-wrap items-center gap-3 bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm text-xs">
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search student name, roll/IA number, or acknowledgement no..."
+                  className="flex-1 min-w-[240px] border border-slate-200 rounded-lg px-3 py-2 focus:outline-none focus:border-blue-500"
+                />
+                <select
+                  value={yearFilter}
+                  onChange={(e) => setYearFilter(e.target.value)}
+                  className="border border-slate-200 rounded-lg px-3 py-2 bg-white font-semibold text-slate-700"
+                >
+                  <option value="ALL">All Academic Years</option>
+                  {Array.from(
+                    new Set(
+                      (dashboard.students || [])
+                        .map((s: any) => s.academic_year)
+                        .filter(Boolean)
+                    )
+                  ).map((yr: any) => (
+                    <option key={yr} value={yr}>
+                      AY {yr}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  onClick={fetchAll}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 font-semibold text-slate-700"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" /> Refresh
+                </button>
               </div>
 
               {/* Student Fee Accounts Table */}
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                 <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
                   <div>
-                    <h2 className="text-sm font-bold text-navy-900">Student-Wise Fee Accounts ({mockMode ? "Mock / Test" : "Live"})</h2>
-                    <p className="text-xs text-slate-400">Authoritative payment data synced from Intellekt Academy via n8n</p>
+                    <h2 className="text-sm font-bold text-navy-900">Student Fee Accounts ({mockMode ? "Mock / Test" : "Live Production"})</h2>
+                    <p className="text-xs text-slate-400">Synchronized via Intellekt Academy Admissions API (cumulative fee_paid updates)</p>
                   </div>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
                       <tr className="bg-slate-50 border-b text-slate-500 uppercase text-[11px]">
-                        <th className="py-3 px-4">IA Admission No.</th>
+                        <th className="py-3 px-4">Admission / Roll</th>
                         <th className="py-3 px-4">Student &amp; Parent</th>
-                        <th className="py-3 px-4">Class &amp; Board</th>
+                        <th className="py-3 px-4">Class, Board &amp; Year</th>
                         <th className="py-3 px-4 text-right">Agreed Fee</th>
-                        <th className="py-3 px-4 text-right">Total Paid</th>
+                        <th className="py-3 px-4 text-right">Cumulative Paid</th>
                         <th className="py-3 px-4 text-right">Remaining</th>
                         <th className="py-3 px-4">Next Due</th>
-                        <th className="py-3 px-4 text-right">History</th>
+                        <th className="py-3 px-4 text-right">Documents</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {dashboard.students.length === 0 ? (
+                      {dashboard.students
+                        .filter((s: any) => {
+                          const q = searchQuery.trim().toLowerCase();
+                          const matchQ = !q ||
+                            String(s.student_name || "").toLowerCase().includes(q) ||
+                            String(s.ia_admission_number || "").toLowerCase().includes(q) ||
+                            String(s.roll_number || "").toLowerCase().includes(q);
+                          const matchYr = yearFilter === "ALL" || s.academic_year === yearFilter;
+                          return matchQ && matchYr;
+                        }).length === 0 ? (
                         <tr>
                           <td colSpan={8} className="py-12 text-center text-slate-400">
-                            No student payments recorded in {mockMode ? "Mock" : "Live"} mode yet.
+                            No student records match the current filter in {mockMode ? "Mock" : "Live"} mode.
                           </td>
                         </tr>
                       ) : (
-                        dashboard.students.map((s: any) => (
+                        dashboard.students
+                          .filter((s: any) => {
+                            const q = searchQuery.trim().toLowerCase();
+                            const matchQ = !q ||
+                              String(s.student_name || "").toLowerCase().includes(q) ||
+                              String(s.ia_admission_number || "").toLowerCase().includes(q) ||
+                              String(s.roll_number || "").toLowerCase().includes(q);
+                            const matchYr = yearFilter === "ALL" || s.academic_year === yearFilter;
+                            return matchQ && matchYr;
+                          })
+                          .map((s: any) => (
                           <tr key={s.id} className="hover:bg-slate-50/70">
-                            <td className="py-3 px-4 font-mono font-bold text-navy-900">{s.ia_admission_number}</td>
+                            <td className="py-3 px-4 font-mono font-bold text-navy-900">{s.roll_number || s.ia_admission_number}</td>
                             <td className="py-3 px-4">
                               <p className="font-bold text-slate-900">{s.student_name}</p>
-                              <p className="text-[11px] text-slate-500">Parent: {s.parent_name}</p>
+                              <p className="text-[11px] text-slate-500">Parent: {s.parent_name || "Parent"}</p>
                             </td>
-                            <td className="py-3 px-4 text-slate-600">{s.class_board}</td>
+                            <td className="py-3 px-4 text-slate-600">
+                              <div>{s.class_board}</div>
+                              {s.academic_year && <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded">AY {s.academic_year}</span>}
+                            </td>
                             <td className="py-3 px-4 text-right font-mono">{formatCurrency(s.total_agreed_fee)}</td>
                             <td className="py-3 px-4 text-right font-mono font-bold text-emerald-700">{formatCurrency(s.total_paid_amount)}</td>
                             <td className="py-3 px-4 text-right font-mono font-bold text-amber-700">{formatCurrency(s.remaining_balance)}</td>
-                            <td className="py-3 px-4 text-slate-600">{s.next_payment_due_date || "Paid"}</td>
+                            <td className="py-3 px-4 text-slate-600">
+                              {Number(s.remaining_balance) <= 0 ? (
+                                <span className="text-emerald-700 font-semibold">Fully Paid</span>
+                              ) : (
+                                s.next_payment_due_date || "To Be Scheduled"
+                              )}
+                            </td>
                             <td className="py-3 px-4 text-right">
                               <button
                                 onClick={() => handleViewStudentHistory(s.ia_admission_number)}
                                 className="px-3 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-[11px]"
                               >
-                                {s.last_installment_number} Receipt(s)
+                                {s.last_installment_number} Doc(s)
                               </button>
                             </td>
                           </tr>
@@ -342,43 +419,71 @@ export default function IntegrationsPage() {
                 </div>
               </div>
 
-              {/* Recent Receipts Table */}
+              {/* Recent Documents Table */}
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                 <div className="px-5 py-4 border-b border-slate-100">
-                  <h2 className="text-sm font-bold text-navy-900">Recent Academy Receipts &amp; PDFs</h2>
+                  <h2 className="text-sm font-bold text-navy-900">Recently Generated Acknowledgements &amp; PDFs</h2>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
                       <tr className="bg-slate-50 border-b text-slate-500 uppercase text-[11px]">
-                        <th className="py-3 px-4">Receipt / Invoice No.</th>
-                        <th className="py-3 px-4">Installment</th>
-                        <th className="py-3 px-4">Payment Date</th>
-                        <th className="py-3 px-4">Method &amp; Reference</th>
-                        <th className="py-3 px-4 text-right">Amount Paid</th>
-                        <th className="py-3 px-4 text-right">PDF Document</th>
+                        <th className="py-3 px-4">Document No.</th>
+                        <th className="py-3 px-4">Student &amp; Year</th>
+                        <th className="py-3 px-4">Observed / Generated</th>
+                        <th className="py-3 px-4 text-right">Newly Detected</th>
+                        <th className="py-3 px-4 text-right">Cumulative / Remaining</th>
+                        <th className="py-3 px-4 text-right">PDF</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {dashboard.recent_receipts.length === 0 ? (
+                      {dashboard.recent_receipts
+                        .filter((r: any) => {
+                          const q = searchQuery.trim().toLowerCase();
+                          const matchQ = !q ||
+                            String(r.invoice_number || "").toLowerCase().includes(q) ||
+                            String(r.student_name || "").toLowerCase().includes(q) ||
+                            String(r.student_ia_number || "").toLowerCase().includes(q);
+                          const matchYr = yearFilter === "ALL" || r.academic_year === yearFilter;
+                          return matchQ && matchYr;
+                        }).length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="py-10 text-center text-slate-400">No receipts generated yet.</td>
+                          <td colSpan={6} className="py-10 text-center text-slate-400">No documents generated yet.</td>
                         </tr>
                       ) : (
-                        dashboard.recent_receipts.map((r: any) => (
+                        dashboard.recent_receipts
+                          .filter((r: any) => {
+                            const q = searchQuery.trim().toLowerCase();
+                            const matchQ = !q ||
+                              String(r.invoice_number || "").toLowerCase().includes(q) ||
+                              String(r.student_name || "").toLowerCase().includes(q) ||
+                              String(r.student_ia_number || "").toLowerCase().includes(q);
+                            const matchYr = yearFilter === "ALL" || r.academic_year === yearFilter;
+                            return matchQ && matchYr;
+                          })
+                          .map((r: any) => (
                           <tr key={r.id} className="hover:bg-slate-50/70">
                             <td className="py-3 px-4 font-mono font-bold text-navy-900">
                               <div>{r.invoice_number}</div>
                               <span className="text-[10px] font-sans font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
-                                {r.document_type}
+                                {r.document_type} · #{r.installment_number}
                               </span>
                             </td>
-                            <td className="py-3 px-4">#{r.installment_number}</td>
-                            <td className="py-3 px-4 text-slate-600">{r.payment_date || r.payment_detection_timestamp || "Cumulative Sync"}</td>
                             <td className="py-3 px-4">
-                              <span className="font-semibold">{r.payment_method || "Fee Sync"}</span> • <span className="font-mono text-slate-500">{r.transaction_reference || r.automation_event_id || "Event"}</span>
+                              <div className="font-semibold text-slate-900">{r.student_name || "—"}</div>
+                              <div className="text-[11px] text-slate-500 font-mono">
+                                {r.student_ia_number || ""} {r.academic_year ? `· AY ${r.academic_year}` : ""}
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 text-slate-600">
+                              <div>{r.payment_detection_timestamp || r.payment_date || "Cumulative Fee Sync"}</div>
+                              <div className="text-[10px] text-slate-400 font-mono">{r.automation_event_id || r.transaction_reference || ""}</div>
                             </td>
                             <td className="py-3 px-4 text-right font-mono font-bold text-emerald-700">{formatCurrency(r.payment_amount)}</td>
+                            <td className="py-3 px-4 text-right font-mono">
+                              <div className="text-slate-800 font-semibold">{formatCurrency(r.total_paid_snapshot)}</div>
+                              <div className="text-[11px] text-amber-700">Bal: {formatCurrency(r.remaining_balance_snapshot)}</div>
+                            </td>
                             <td className="py-3 px-4 text-right">
                               <a
                                 href={r.pdf_download_url}
@@ -407,9 +512,9 @@ export default function IntegrationsPage() {
           {/* Create Key Card */}
           <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
             <div>
-              <h2 className="text-base font-bold text-navy-900">Create Scoped API Key for n8n</h2>
+              <h2 className="text-base font-bold text-navy-900">Create Scoped API Key for Intellekt Academy Admissions</h2>
               <p className="text-xs text-slate-500">
-                Paste this key into your n8n HTTP Request Header Auth credential as <code className="bg-slate-100 px-1 rounded">X-API-Key</code>.
+                Configure this key in Railway environment variables as <code className="bg-slate-100 px-1 rounded">DOCUMIND_ACADEMY_API_KEY</code> (sent via <code className="bg-slate-100 px-1 rounded">X-API-Key</code>).
               </p>
             </div>
             <form onSubmit={handleCreateKey} className="flex flex-wrap items-end gap-3 text-xs">
@@ -420,7 +525,7 @@ export default function IntegrationsPage() {
                   required
                   value={keyName}
                   onChange={(e) => setKeyName(e.target.value)}
-                  placeholder="e.g. Intellekt Academy n8n Production"
+                  placeholder="e.g. Intellekt Academy Admissions Production"
                   className="w-full border border-slate-300 rounded-lg px-3 py-2"
                 />
               </div>
@@ -561,9 +666,15 @@ export default function IntegrationsPage() {
                 <input type="text" value={academyPhone} onChange={(e) => setAcademyPhone(e.target.value)} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
               </div>
             </div>
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">Academy Address (Printed on PDF Header)</label>
-              <input type="text" value={academyAddress} onChange={(e) => setAcademyAddress(e.target.value)} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Academy Email (Optional, Printed on PDF)</label>
+                <input type="email" value={academyEmail} onChange={(e) => setAcademyEmail(e.target.value)} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Academy Address (Optional, Printed on PDF)</label>
+                <input type="text" value={academyAddress} onChange={(e) => setAcademyAddress(e.target.value)} className="w-full border border-slate-300 rounded-lg px-3 py-2" />
+              </div>
             </div>
 
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">

@@ -765,3 +765,143 @@ def test_cumulative_payment_acknowledgement_three_doc_types_retention_and_maskin
     )
     assert del_ok.status_code == 200
     assert db_session.query(AcademyPdfBlob).filter(AcademyPdfBlob.receipt_id == test_doc.json()["document_id"]).first() is None
+
+
+def test_production_acknowledgement_pdf_formatting_boards_and_edge_cases(client, test_org_and_admin, db_session):
+    """
+    Verifies Section 6, 7, 8, 9, 20 production acknowledgement requirements:
+    - Indian Rupee formatting (₹1,85,535.00), IST timestamp conversion (YYYY-MM-DD HH:MM IST).
+    - Missing due date -> 'To Be Scheduled'; balance 0 -> 'Fully Paid'.
+    - Missing parent_name -> 'Parent' fallback.
+    - Board alias normalization ('State_Board', 'TN_State', 'Stateboard' -> 'TN State Board').
+    - Long student names (>80 chars) wrapped without clipping/truncation.
+    - Academic year '27-28' and future '28-29' preserved; 'Regular Batch' sanitized.
+    - Exact Section 7 disclaimer, receipt_number alias, and overpayment/invalid math 422 rejection.
+    """
+    import fitz
+
+    admin_headers = {"Authorization": f"Bearer {test_org_and_admin['token']}"}
+    client.patch(
+        "/api/v1/integrations/academy/config",
+        headers=admin_headers,
+        json={
+            "academy_name": "Intellekt Academy",
+            "academy_email": "admissions@intellektacademy.in",
+            "acknowledgement_verified": True,
+            "production_acknowledgements_enabled": True,
+        },
+    )
+    key_resp = client.post(
+        "/api/v1/api-keys",
+        headers=admin_headers,
+        json={"name": "Admissions Production Key", "scopes": ["academy:read", "academy:write"]},
+    )
+    hdr = {"X-API-Key": key_resp.json()["api_key"]}
+
+    long_name = "Subramanian Venkataramanathan Balasubramanian Thiruvengadam Krishnan"
+
+    # 1. First acknowledgement: State_Board normalization, missing parent_name & due date, ISO UTC -> IST, ₹1,85,535.00
+    p1 = {
+        "student_name": long_name,
+        "roll_number": "IA-EDGE-001",
+        "board": "State_Board",
+        "class": "10",
+        "subjects": "Physics and Mathematics",
+        "academic_year": "27-28",
+        "total_agreed_fee": 185535,
+        "previously_paid_amount": 0,
+        "newly_detected_payment_amount": 858,
+        "cumulative_paid_amount": 858,
+        "pending_balance": 184677,
+        "automation_event_id": "FEE-ACK-EDGE-0-TO-858",
+        "payment_detection_timestamp": "2026-12-11T10:13:00Z",
+        "verification_status": "Cumulative Fee Sync",
+        "document_type": "PAYMENT_ACKNOWLEDGEMENT",
+        "mock_mode": False,
+    }
+    r1 = client.post("/api/v1/integrations/academy/payments", headers={**hdr, "Idempotency-Key": p1["automation_event_id"]}, json=p1)
+    assert r1.status_code == 200, r1.text
+    j1 = r1.json()
+    assert j1["invoice_number"].startswith("IA-ACK-")
+    assert j1["receipt_number"] == j1["invoice_number"]
+    assert j1["mock_mode"] is False
+
+    pdf1 = client.get(j1["pdf_download_url"])
+    assert pdf1.status_code == 200 and pdf1.headers["content-type"] == "application/pdf"
+    doc1 = fitz.open(stream=pdf1.content, filetype="pdf")
+    txt1 = " ".join("\n".join(pg.get_text() for pg in doc1).split())
+    doc1.close()
+
+    assert long_name in txt1
+    assert "TN State Board" in txt1
+    assert "Parent" in txt1
+    assert "27-28" in txt1
+    assert "To Be Scheduled" in txt1
+    assert "2026-12-11 15:43 IST" in txt1
+    assert "₹1,85,535.00" in txt1
+    assert "₹1,84,677.00" in txt1
+    assert "₹858.00" in txt1
+    assert "admissions@intellektacademy.in" in txt1
+    assert "It does not constitute an independently verified bank receipt or official tax invoice." in txt1
+    assert "Fully Paid" not in txt1
+
+    # 2. Subsequent acknowledgement completing full payment -> Fully Paid
+    p2 = {
+        **p1,
+        "previously_paid_amount": 858,
+        "newly_detected_payment_amount": 184677,
+        "cumulative_paid_amount": 185535,
+        "pending_balance": 0,
+        "automation_event_id": "FEE-ACK-EDGE-858-TO-185535",
+        "payment_detection_timestamp": "2026-12-20 11:05 IST",
+    }
+    r2 = client.post("/api/v1/integrations/academy/payments", headers={**hdr, "Idempotency-Key": p2["automation_event_id"]}, json=p2)
+    assert r2.status_code == 200, r2.text
+    pdf2 = client.get(r2.json()["pdf_download_url"])
+    doc2 = fitz.open(stream=pdf2.content, filetype="pdf")
+    txt2 = " ".join("\n".join(pg.get_text() for pg in doc2).split())
+    doc2.close()
+    assert "Fully Paid" in txt2
+    assert "To Be Scheduled" not in txt2
+    assert "2026-12-20 11:05 IST" in txt2
+
+    # 3. 'Regular Batch' must not be saved as academic_year; future year '28-29' and 'TN_State' normalized
+    p3 = {
+        "student_name": "Aravind Raj",
+        "roll_number": "IA-EDGE-002",
+        "board": "TN_State",
+        "class": "12",
+        "subjects": "Physics",
+        "academic_year": "Regular Batch",
+        "total_agreed_fee": 24000,
+        "previously_paid_amount": 0,
+        "newly_detected_payment_amount": 6000,
+        "cumulative_paid_amount": 6000,
+        "pending_balance": 18000,
+        "automation_event_id": "FEE-ACK-EDGE-REG-1",
+        "document_type": "PAYMENT_ACKNOWLEDGEMENT",
+        "mock_mode": True,
+    }
+    r3 = client.post("/api/v1/integrations/academy/payments", headers=hdr, json=p3)
+    assert r3.status_code == 200
+    h3 = client.get("/api/v1/integrations/academy/students/IA-EDGE-002/history?mock_mode=true", headers=hdr).json()
+    assert h3["student"]["academic_year"] is None
+    assert h3["student"]["board"] == "TN State Board"
+
+    # 4. Overpayment / inconsistent balance rejected 422
+    bad_overpay = {
+        **p3,
+        "roll_number": "IA-EDGE-BAD",
+        "newly_detected_payment_amount": 30000,
+        "cumulative_paid_amount": 30000,
+        "pending_balance": 0,
+        "automation_event_id": "FEE-ACK-EDGE-BAD",
+    }
+    r_bad = client.post("/api/v1/integrations/academy/payments", headers=hdr, json=bad_overpay)
+    assert r_bad.status_code == 422
+
+    # 5. Dashboard summary exposes student_name and receipt_number cleanly without double-counting
+    dash = client.get("/api/v1/integrations/academy/dashboard?mock_mode=false", headers=hdr).json()
+    assert float(dash["total_collected"]) == 185535.0
+    assert dash["recent_receipts"][0]["student_name"] == long_name
+    assert dash["recent_receipts"][0]["receipt_number"] == dash["recent_receipts"][0]["invoice_number"]

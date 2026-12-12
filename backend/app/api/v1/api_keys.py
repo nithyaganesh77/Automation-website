@@ -34,7 +34,7 @@ def create_api_key(
     auth_ctx: AuthenticatedContext = Depends(require_roles(["Admin", "Organization Owner", "Administrator"])),
     db: Session = Depends(get_db),
 ):
-    """Create a new scoped API key for external automation (e.g. Intellekt Academy n8n). Raw key is shown once."""
+    """Create a new scoped API key for external integration (e.g. Intellekt Academy Admissions). Raw key is shown once."""
     raw_key = generate_api_key(prefix="dm_live_")
     key_hash = hash_api_key(raw_key)
     key_prefix = raw_key[:14]

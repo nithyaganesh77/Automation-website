@@ -49,7 +49,7 @@ from app.services.audit_service import AuditService
 
 router = APIRouter(prefix="/integrations/academy", tags=["Intellekt Academy Integration"])
 
-PDF_TOKEN_TTL_SECONDS = 86400  # 24 hours for WhatsApp / n8n delivery
+PDF_TOKEN_TTL_SECONDS = 86400  # 24 hours for authenticated delivery
 _sequence_lock = threading.Lock()
 ALLOWED_DOC_TYPES = ("PAYMENT_ACKNOWLEDGEMENT", "FEE_RECEIPT", "TAX_INVOICE", "BILL_OF_SUPPLY", "TEST_RECEIPT")
 OFFICIAL_RECEIPT_TYPES = ("FEE_RECEIPT", "TAX_INVOICE", "BILL_OF_SUPPLY")
@@ -188,6 +188,7 @@ def _receipt_to_payment_response(
         mock_mode=receipt.is_mock,
         document_id=receipt.id,
         invoice_number=receipt.invoice_number,
+        receipt_number=receipt.invoice_number,
         document_type=receipt.document_type,
         student_ia_number=ia_admission_number,
         roll_number=roll_number or ia_admission_number,
@@ -212,10 +213,14 @@ def _receipt_to_payment_response(
 
 
 def _receipt_to_summary_out(request: Request, r: AcademyPaymentReceipt, org_id: str) -> AcademyReceiptSummaryOut:
+    stu = r.student_account
     return AcademyReceiptSummaryOut(
         id=r.id,
         invoice_number=r.invoice_number,
+        receipt_number=r.invoice_number,
         document_type=r.document_type,
+        student_name=stu.student_name if stu else None,
+        student_ia_number=(stu.roll_number or stu.ia_admission_number) if stu else None,
         installment_number=r.installment_number,
         previously_paid_amount=r.previously_paid_snapshot,
         payment_amount=r.payment_amount,
@@ -656,6 +661,7 @@ def record_academy_payment(
             academy_gstin=cfg.academy_gstin,
             academy_address=cfg.academy_address,
             academy_phone=cfg.academy_phone,
+            academy_email=cfg.academy_email,
             invoice_number=invoice_number,
             document_type=doc_type,
             student_name=req.student_name.strip(),
@@ -663,6 +669,8 @@ def record_academy_payment(
             ia_admission_number=ia_num,
             roll_number=roll_num,
             class_board=class_board_val,
+            board=req.board.strip() if req.board else student_acc.board,
+            student_class=req.student_class.strip() if req.student_class else student_acc.student_class,
             total_agreed_fee=agreed_fee,
             previously_paid_amount=prev_paid,
             payment_amount=pay_amt,
@@ -689,6 +697,12 @@ def record_academy_payment(
             signature_label=req.signature_label.strip() if req.signature_label else None,
             is_mock=is_mock,
         )
+
+        if not pdf_bytes or not pdf_bytes.startswith(b"%PDF-"):
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="PDF generation produced invalid output. Please retry safely with the same Idempotency-Key.",
+            )
 
         receipt = AcademyPaymentReceipt(
             organization_id=org_id,
@@ -831,7 +845,7 @@ def download_academy_pdf(
 ):
     """
     Authorized PDF download endpoint supporting:
-    1) Expiring signed `?token=` URL (for WhatsApp / n8n delivery), OR
+    1) Expiring signed `?token=` URL, OR
     2) Scoped `X-API-Key` header, OR
     3) Authenticated Admin `Bearer` JWT.
     Enforces strict tenant isolation and SHA-256 verification.

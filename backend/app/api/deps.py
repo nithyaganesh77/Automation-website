@@ -120,7 +120,7 @@ class IntegrationAuthContext:
 
 def require_integration_auth(required_scope: Optional[str] = None):
     """
-    Authenticate external automation clients (n8n) via `X-API-Key` header
+    Authenticate external integration clients (e.g., Intellekt Academy Admissions) via `X-API-Key` header
     OR authenticated DocuMind dashboard users via `Authorization: Bearer <jwt>`.
     Enforces strict organization isolation and scope checks.
     """

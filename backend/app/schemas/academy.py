@@ -139,6 +139,36 @@ class AcademyPaymentRequest(BaseModel):
         if not d.get("student_class"):
             d["student_class"] = d.get("class") or d.get("class_name")
 
+        # Normalize Indian academic board aliases (Section 8)
+        def _norm_board(val: Optional[str]) -> Optional[str]:
+            if not isinstance(val, str) or not val.strip():
+                return None
+            clean = val.strip()
+            key = clean.lower().replace("-", " ").replace("_", " ")
+            key = " ".join(key.split())
+            board_map = {
+                "cbse": "CBSE",
+                "icse": "ICSE",
+                "isc": "ISC",
+                "tn state board": "TN State Board",
+                "state board": "TN State Board",
+                "stateboard": "TN State Board",
+                "tn state": "TN State Board",
+                "tamil nadu state board": "TN State Board",
+            }
+            return board_map.get(key, clean)
+
+        if d.get("board"):
+            d["board"] = _norm_board(d["board"])
+
+        # Never treat placeholder 'Regular Batch' as an academic year
+        if isinstance(d.get("academic_year"), str):
+            ay = d["academic_year"].strip()
+            if not ay or ay.lower() in ("regular batch", "regular", "n/a", "none"):
+                d["academic_year"] = None
+            else:
+                d["academic_year"] = ay
+
         # Require roll_number or ia_admission_number
         if not d.get("ia_admission_number") and d.get("roll_number"):
             d["ia_admission_number"] = d["roll_number"]
@@ -148,13 +178,27 @@ class AcademyPaymentRequest(BaseModel):
         if not d.get("ia_admission_number"):
             raise ValueError("Either ia_admission_number or roll_number is required.")
 
-        # Build class_board when split class + board are supplied
+        # Build or normalize class_board when split class + board are supplied
         if not d.get("class_board"):
-            parts = [p.strip() for p in (d.get("student_class"), d.get("board")) if isinstance(p, str) and p.strip()]
+            cls_part = d.get("student_class")
+            if isinstance(cls_part, str) and cls_part.strip():
+                cls_clean = cls_part.strip()
+                if cls_clean.isdigit():
+                    cls_clean = f"Class {cls_clean}"
+            else:
+                cls_clean = None
+            parts = [p for p in (cls_clean, d.get("board")) if isinstance(p, str) and p.strip()]
             if parts:
                 d["class_board"] = " - ".join(parts)
             else:
                 raise ValueError("Either class_board or student_class/board is required.")
+        elif isinstance(d.get("class_board"), str):
+            cb = d["class_board"].strip()
+            for alias in ("State_Board", "Stateboard", "TN_State", "State Board"):
+                if alias.lower() in cb.lower() and "tn state board" not in cb.lower():
+                    import re
+                    cb = re.sub(re.escape(alias), "TN State Board", cb, flags=re.IGNORECASE)
+            d["class_board"] = cb
 
         # Normalize human-readable document_type strings cleanly
         raw_dt = d.get("document_type")
@@ -197,6 +241,7 @@ class AcademyPaymentResponse(BaseModel):
     mock_mode: bool = False
     document_id: str
     invoice_number: str
+    receipt_number: Optional[str] = None
     document_type: str
     student_ia_number: str
     roll_number: Optional[str] = None
@@ -222,7 +267,10 @@ class AcademyPaymentResponse(BaseModel):
 class AcademyReceiptSummaryOut(BaseModel):
     id: str
     invoice_number: str
+    receipt_number: Optional[str] = None
     document_type: str
+    student_name: Optional[str] = None
+    student_ia_number: Optional[str] = None
     installment_number: int
     previously_paid_amount: Optional[Decimal] = None
     payment_amount: Decimal
