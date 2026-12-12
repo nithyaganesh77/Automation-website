@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Settings,
   Cpu,
@@ -23,9 +24,11 @@ import {
   RefreshCw,
   Users,
   Plug,
+  BarChart3,
+  CopyCheck,
 } from "lucide-react";
 import { api } from "@/lib/api-client";
-import { formatDate } from "@/lib/utils";
+import { formatCurrency, formatDate } from "@/lib/utils";
 import { UsersAdminPanel } from "@/components/settings/UsersAdminPanel";
 import { IntegrationsPanel } from "@/components/settings/IntegrationsPanel";
 
@@ -50,9 +53,11 @@ export default function SettingsPage() {
   const [geminiConfigured, setGeminiConfigured] = useState(false);
   const [groqConfigured, setGroqConfigured] = useState(false);
 
-  // Telemetry State
+  // Telemetry & Vault State
   const [telemetry, setTelemetry] = useState<any>(null);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [vaultMetrics, setVaultMetrics] = useState<any>(null);
+  const [liveAccountsCount, setLiveAccountsCount] = useState(0);
   const [saved, setSaved] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -65,11 +70,15 @@ export default function SettingsPage() {
   const fetchSettings = async () => {
     setLoading(true);
     try {
-      const [settingsData, logsData, telemetryData] = await Promise.all([
+      const [settingsData, logsData, telemetryData, reportData, acadData] = await Promise.all([
         api.get<any>("/settings"),
         api.get<any[]>("/settings/audit-logs"),
         api.get<any>("/settings/telemetry"),
+        api.get<any>("/reports/dashboard").catch(() => null),
+        api.get<any>("/integrations/academy/dashboard?mock_mode=false").catch(() => null),
       ]);
+      setVaultMetrics(reportData);
+      setLiveAccountsCount(Number(acadData?.total_students || 0));
 
       setPrimaryProvider(settingsData.primary_provider || "gemini");
       setFallbackProvider(settingsData.fallback_provider || "groq");
@@ -563,6 +572,55 @@ export default function SettingsPage() {
           </div>
         </div>
       </form>
+
+      {/* Official Uploaded Bills & Workspace Summary */}
+      <div className="p-6 bg-white rounded-xl border border-slate-200/80 shadow-sm space-y-4">
+        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+          <div>
+            <h2 className="text-sm font-bold text-navy-900">Official Uploaded Bills &amp; Invoices</h2>
+            <p className="text-xs text-slate-400">Separate from fee payment acknowledgements</p>
+          </div>
+          <Link href="/documents" className="text-xs font-semibold text-blue-600 hover:underline">
+            Open Vault →
+          </Link>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+            <p className="text-[10px] font-semibold text-slate-500 uppercase">Uploaded Docs</p>
+            <p className="text-lg font-bold text-navy-900 mt-0.5">{vaultMetrics?.total_documents ?? 0}</p>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+            <p className="text-[10px] font-semibold text-slate-500 uppercase">Pending Review</p>
+            <p className="text-lg font-bold text-amber-600 mt-0.5">{vaultMetrics?.pending_approvals ?? 0}</p>
+          </div>
+          <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+            <p className="text-[10px] font-semibold text-slate-500 uppercase">Invoice Total</p>
+            <p className="text-lg font-bold text-navy-900 mt-0.5">{formatCurrency(vaultMetrics?.total_invoice_value ?? 0, "INR")}</p>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+          <button
+            type="button"
+            onClick={() => setSettingsTab("users")}
+            className="p-2.5 rounded-lg border border-slate-200 hover:border-blue-300 flex items-center gap-2 font-semibold text-slate-700 text-left"
+          >
+            <Users className="h-3.5 w-3.5 text-blue-600" /> Admin Users
+          </button>
+          <button
+            type="button"
+            onClick={() => setSettingsTab("integrations")}
+            className="p-2.5 rounded-lg border border-slate-200 hover:border-blue-300 flex items-center gap-2 font-semibold text-slate-700 text-left"
+          >
+            <Plug className="h-3.5 w-3.5 text-blue-600" /> Academy &amp; API
+          </button>
+          <Link href="/reports" className="p-2.5 rounded-lg border border-slate-200 hover:border-blue-300 flex items-center gap-2 font-semibold text-slate-700">
+            <BarChart3 className="h-3.5 w-3.5 text-emerald-600" /> Reports
+          </Link>
+          <Link href="/documents" className="p-2.5 rounded-lg border border-slate-200 hover:border-blue-300 flex items-center gap-2 font-semibold text-slate-700">
+            <CopyCheck className="h-3.5 w-3.5 text-indigo-600" /> Vault ({liveAccountsCount} Live)
+          </Link>
+        </div>
+      </div>
 
       {/* Audit History */}
       <div className="bg-white rounded-xl border border-slate-200/80 shadow-sm p-6 space-y-4">
