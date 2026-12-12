@@ -24,6 +24,10 @@ class OrganizationOverviewOut(BaseModel):
     subscription_plan: str
     subscription_status: str
     onboarding_completed: bool
+    academy_students_count: int = 0
+    academy_receipts_count: int = 0
+    academy_collected_inr: float = 0.0
+    active_api_keys_count: int = 0
 
 
 class SuperAdminMetricsOut(BaseModel):
@@ -38,4 +42,12 @@ class SuperAdminMetricsOut(BaseModel):
     subscriptions_breakdown: Dict[str, int]
     system_health: SystemHealthOut
     recent_organizations: List[OrganizationOverviewOut]
+    active_users: int = 0
+    disabled_users: int = 0
+    academy_live_students: int = 0
+    academy_live_receipts: int = 0
+    academy_live_collected_inr: float = 0.0
+    academy_pdf_blobs_count: int = 0
+    academy_pdf_blobs_bytes: int = 0
+    active_api_keys_count: int = 0
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -12,11 +13,13 @@ import {
   Receipt,
   Plug,
   ShieldCheck,
+  Server,
   ChevronLeft,
   X,
   Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { api } from "@/lib/api-client";
 
 const primaryNavigation = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
@@ -36,6 +39,24 @@ interface SidebarProps {
 
 export function Sidebar({ isOpen = true, onClose }: SidebarProps) {
   const pathname = usePathname();
+  const [isSuperuser, setIsSuperuser] = useState(false);
+
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem("documind_user");
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (parsed?.is_superuser) setIsSuperuser(true);
+      }
+    } catch {}
+
+    api
+      .get<any>("/auth/me")
+      .then((me) => {
+        setIsSuperuser(Boolean(me?.is_superuser));
+      })
+      .catch(() => {});
+  }, [pathname]);
 
   if (!isOpen) {
     return null;
@@ -74,6 +95,20 @@ export function Sidebar({ isOpen = true, onClose }: SidebarProps) {
 
       {/* Primary Menu */}
       <nav className="flex-1 py-4 px-3 space-y-1 overflow-y-auto">
+        {isSuperuser && (
+          <Link
+            href="/super-admin"
+            className={cn(
+              "flex items-center gap-3 px-3.5 py-2.5 mb-2 rounded-xl text-xs font-semibold transition-colors border",
+              pathname.startsWith("/super-admin")
+                ? "bg-indigo-600 text-white border-indigo-400 shadow-sm"
+                : "bg-indigo-500/15 text-indigo-300 border-indigo-500/30 hover:bg-indigo-500/25 hover:text-white"
+            )}
+          >
+            <Server className="h-4 w-4 shrink-0" />
+            <span>Platform Control</span>
+          </Link>
+        )}
         {primaryNavigation.map((item) => {
           const isActive = pathname === item.href || (item.href !== "/dashboard" && pathname.startsWith(item.href));
           return (

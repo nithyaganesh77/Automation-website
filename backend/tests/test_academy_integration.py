@@ -1038,3 +1038,135 @@ def test_production_dashboard_excludes_synthetic_and_admin_user_management(clien
         json={"email": old_user.email, "password": "Password123!"},
     )
     assert old_retry.status_code in (401, 403)
+
+
+def test_platform_super_admin_control_center_and_tenant_separation(client, test_org_and_admin, db_session):
+    """
+    Verifies:
+    - Platform Super Admin (superadmin@documind.ai under DocuMind Platform HQ) can be provisioned separately.
+    - Super Admin sees cross-tenant /admin/metrics, /admin/organizations, /admin/users, /admin/api-keys, /admin/audit-logs.
+    - Super Admin can update tenant subscriptions, revoke API keys, and demote tenant admin is_superuser=False.
+    - Demoted tenant admin still manages their own tenant but gets 403 on platform-wide endpoints.
+    """
+    tenant_hdr = {"Authorization": f"Bearer {test_org_and_admin['token']}"}
+    tenant_org = test_org_and_admin["org"]
+
+    # Create a scoped tenant Admin API key & test record
+    key_resp = client.post(
+        "/api/v1/api-keys",
+        headers=tenant_hdr,
+        json={"name": "Tenant Key", "scopes": ["academy:read", "academy:write"]},
+    )
+    assert key_resp.status_code in (200, 201)
+    key_id = key_resp.json()["id"]
+
+    # Bootstrap temporary superuser in tenant org to provision dedicated DocuMind Platform HQ + superadmin
+    boot_u = client.post(
+        "/api/v1/admin/users",
+        headers=tenant_hdr,
+        json={
+            "email": "tenant_admin_prod@intellektacademy.in",
+            "password": "TenantProdPassword!26",
+            "full_name": "Tenant Prod Admin",
+            "role": "Admin",
+            "grant_superuser": True,
+        },
+    )
+    assert boot_u.status_code == 201, boot_u.text
+    boot_id = boot_u.json()["id"]
+    boot_hdr = {
+        "Authorization": f"Bearer {create_access_token(boot_id, tenant_org.id, 'Admin')}"
+    }
+
+    # Create dedicated DocuMind Platform HQ organization + Super Admin account
+    hq_resp = client.post(
+        "/api/v1/admin/organizations",
+        headers=boot_hdr,
+        json={
+            "name": "DocuMind Platform HQ",
+            "slug": "documind-platform-hq",
+            "subscription_plan": "ENTERPRISE",
+            "subscription_status": "ACTIVE",
+            "admin_email": "superadmin@documind.ai",
+            "admin_password": "SuperPlatformPassword!26",
+            "admin_full_name": "DocuMind Platform Super Admin",
+            "admin_role": "Super Admin",
+            "grant_superuser": True,
+        },
+    )
+    assert hq_resp.status_code == 201, hq_resp.text
+    hq_org_id = hq_resp.json()["organization"]["id"]
+    sa_user_id = hq_resp.json()["admin_user"]["id"]
+    assert hq_resp.json()["organization"]["slug"] == "documind-platform-hq"
+    assert hq_resp.json()["admin_user"]["is_superuser"] is True
+
+    # Authenticate as Super Admin and demote tenant_admin_prod so superuser privileges are cleanly separated
+    sa_hdr = {
+        "Authorization": f"Bearer {create_access_token(sa_user_id, hq_org_id, 'Super Admin')}"
+    }
+    sa_me = client.get("/api/v1/auth/me", headers=sa_hdr)
+    assert sa_me.status_code == 200
+    assert sa_me.json()["is_superuser"] is True
+
+    demote = client.patch(
+        f"/api/v1/admin/users/{boot_id}",
+        headers=sa_hdr,
+        json={"is_superuser": False},
+    )
+    assert demote.status_code == 200
+    assert demote.json()["is_superuser"] is False
+
+    # Re-verify demoted tenant admin sees non-superuser tenant scope
+    tenant_prod_hdr = {
+        "Authorization": f"Bearer {create_access_token(boot_id, tenant_org.id, 'Admin')}"
+    }
+    t_me = client.get("/api/v1/auth/me", headers=tenant_prod_hdr)
+    assert t_me.status_code == 200
+    assert t_me.json()["is_superuser"] is False
+
+    # Super Admin verifies cross-tenant controls
+    metrics = client.get("/api/v1/admin/metrics", headers=sa_hdr)
+    assert metrics.status_code == 200, metrics.text
+    assert metrics.json()["total_organizations"] >= 2
+    assert metrics.json()["active_api_keys_count"] >= 1
+
+    orgs = client.get("/api/v1/admin/organizations", headers=sa_hdr)
+    assert orgs.status_code == 200
+    assert len(orgs.json()) >= 2
+
+    patch_org = client.patch(
+        f"/api/v1/admin/organizations/{tenant_org.id}",
+        headers=sa_hdr,
+        json={"subscription_plan": "PROFESSIONAL", "subscription_status": "ACTIVE"},
+    )
+    assert patch_org.status_code == 200
+    assert patch_org.json()["subscription_plan"] == "PROFESSIONAL"
+
+    sa_users = client.get("/api/v1/admin/users", headers=sa_hdr)
+    assert sa_users.status_code == 200
+    sa_emails = {u["email"] for u in sa_users.json()}
+    assert "superadmin@documind.ai" in sa_emails
+    assert "tenant_admin_prod@intellektacademy.in" in sa_emails
+
+    keys = client.get("/api/v1/admin/api-keys", headers=sa_hdr)
+    assert keys.status_code == 200
+    assert any(k["id"] == key_id for k in keys.json())
+
+    logs = client.get("/api/v1/admin/audit-logs?limit=25", headers=sa_hdr)
+    assert logs.status_code == 200
+    assert len(logs.json()) >= 1
+
+    rev = client.delete(f"/api/v1/admin/api-keys/{key_id}", headers=sa_hdr)
+    assert rev.status_code == 200
+    assert rev.json()["status"] == "revoked"
+
+    # Tenant admin isolation checks: blocked from global platform endpoints, scoped on /admin/users
+    for restricted in ("/api/v1/admin/metrics", "/api/v1/admin/organizations", "/api/v1/admin/api-keys", "/api/v1/admin/audit-logs"):
+        resp = client.get(restricted, headers=tenant_prod_hdr)
+        assert resp.status_code == 403, f"Expected 403 on {restricted}, got {resp.status_code}"
+
+    scoped_users = client.get("/api/v1/admin/users", headers=tenant_prod_hdr)
+    assert scoped_users.status_code == 200
+    scoped_emails = {u["email"] for u in scoped_users.json()}
+    assert "tenant_admin_prod@intellektacademy.in" in scoped_emails
+    assert "superadmin@documind.ai" not in scoped_emails

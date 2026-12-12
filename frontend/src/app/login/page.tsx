@@ -27,7 +27,7 @@ export default function LoginPage() {
       const data = await api.post<AuthResponse>("/auth/login", { email, password });
       localStorage.setItem("documind_token", data.access_token);
       localStorage.setItem("documind_user", JSON.stringify(data.user));
-      router.push("/dashboard");
+      router.push(data.user?.is_superuser ? "/super-admin" : "/dashboard");
     } catch (err: any) {
       setError(err.message || "Failed to log in. Please check credentials.");
     } finally {
