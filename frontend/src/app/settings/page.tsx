@@ -21,12 +21,16 @@ import {
   Check,
   X,
   RefreshCw,
-  IndianRupee,
+  Users,
+  Plug,
 } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { formatDate } from "@/lib/utils";
+import { UsersAdminPanel } from "@/components/settings/UsersAdminPanel";
+import { IntegrationsPanel } from "@/components/settings/IntegrationsPanel";
 
 export default function SettingsPage() {
+  const [settingsTab, setSettingsTab] = useState<"general" | "users" | "integrations">("general");
   // Settings Form State
   const [primaryProvider, setPrimaryProvider] = useState("gemini");
   const [fallbackProvider, setFallbackProvider] = useState("groq");
@@ -91,6 +95,12 @@ export default function SettingsPage() {
   };
 
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      const tabParam = new URLSearchParams(window.location.search).get("tab");
+      if (tabParam === "users" || tabParam === "integrations") {
+        setSettingsTab(tabParam);
+      }
+    }
     fetchSettings();
   }, []);
 
@@ -156,30 +166,59 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="space-y-8 max-w-5xl mx-auto">
+    <div className="space-y-6 max-w-7xl mx-auto">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/80 pb-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/80 pb-4">
         <div>
-          <h1 className="text-2xl font-bold text-navy-900 tracking-tight">AI Telemetry & System Configuration</h1>
+          <h1 className="text-2xl font-bold text-navy-900 tracking-tight">Organization Settings</h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Free-first architecture with Google Gemini (Primary), Groq (Failover), and deterministic local safeguards.
+            Manage system &amp; AI preferences, organization user logins, and Academy &amp; API integrations.
           </p>
         </div>
-        <button
-          onClick={fetchSettings}
-          className="flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-sm"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          Refresh Stats
-        </button>
+        {settingsTab === "general" && (
+          <button
+            onClick={fetchSettings}
+            className="flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-sm"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Refresh Stats
+          </button>
+        )}
       </div>
 
-      {saved && (
-        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2">
-          <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-          <span>System configuration and AI provider preferences updated successfully.</span>
-        </div>
-      )}
+      {/* Unified Settings Navigation Tabs */}
+      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 text-xs font-bold">
+        {[
+          { id: "general", label: "System & AI Config", icon: Settings },
+          { id: "users", label: "Users & Admin", icon: Users },
+          { id: "integrations", label: "Academy & API", icon: Plug },
+        ].map((t) => (
+          <button
+            key={t.id}
+            onClick={() => setSettingsTab(t.id as any)}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl transition-all ${
+              settingsTab === t.id
+                ? "bg-navy-900 text-white shadow-sm"
+                : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
+            }`}
+          >
+            <t.icon className="h-4 w-4" />
+            <span>{t.label}</span>
+          </button>
+        ))}
+      </div>
+
+      {settingsTab === "users" && <UsersAdminPanel />}
+      {settingsTab === "integrations" && <IntegrationsPanel />}
+
+      {settingsTab === "general" && (
+        <div className="space-y-8 max-w-5xl">
+          {saved && (
+            <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+              <span>System configuration and AI provider preferences updated successfully.</span>
+            </div>
+          )}
 
       {/* AI Telemetry & Usage Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -550,6 +589,8 @@ export default function SettingsPage() {
           ))}
         </div>
       </div>
+        </div>
+      )}
     </div>
   );
 }

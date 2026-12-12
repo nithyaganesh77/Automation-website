@@ -24,6 +24,7 @@ import { SalesDocument, Party, InventoryItem } from "@/types";
 
 const DOC_TYPES = [
   { id: "ALL", label: "All Documents" },
+  { id: "PAYMENT_ACKNOWLEDGEMENT", label: "Fee Payments / Acknowledgements" },
   { id: "TAX_INVOICE", label: "GST Tax Invoice" },
   { id: "QUOTATION", label: "Quotation / Estimate" },
   { id: "PROFORMA_INVOICE", label: "Proforma Invoice" },
@@ -47,6 +48,7 @@ interface DraftItem {
 
 export default function BillingPage() {
   const [docs, setDocs] = useState<SalesDocument[]>([]);
+  const [academyDash, setAcademyDash] = useState<any>(null);
   const [parties, setParties] = useState<Party[]>([]);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [activeType, setActiveType] = useState("ALL");
@@ -89,14 +91,22 @@ export default function BillingPage() {
     setLoading(true);
     try {
       const qs = new URLSearchParams();
-      if (activeType !== "ALL") qs.set("document_type", activeType);
+      if (activeType !== "ALL" && activeType !== "PAYMENT_ACKNOWLEDGEMENT") {
+        qs.set("document_type", activeType);
+      }
       if (search) qs.set("search", search);
-      const [docsData, partiesData, invData] = await Promise.all([
-        api.get<SalesDocument[]>(`/billing${qs.toString() ? `?${qs.toString()}` : ""}`),
+      const [docsData, acadData, partiesData, invData] = await Promise.all([
+        activeType === "PAYMENT_ACKNOWLEDGEMENT"
+          ? Promise.resolve([] as SalesDocument[])
+          : api.get<SalesDocument[]>(`/billing${qs.toString() ? `?${qs.toString()}` : ""}`),
+        activeType === "ALL" || activeType === "PAYMENT_ACKNOWLEDGEMENT"
+          ? api.get<any>("/integrations/academy/dashboard?mock_mode=false").catch(() => null)
+          : Promise.resolve(null),
         api.get<Party[]>("/parties"),
         api.get<InventoryItem[]>("/inventory"),
       ]);
       setDocs(docsData);
+      setAcademyDash(acadData);
       setParties(partiesData);
       setInventory(invData);
     } catch (err) {
@@ -304,15 +314,56 @@ export default function BillingPage() {
     }
   };
 
-  const totalSales = docs
-    .filter((d) => d.document_type === "TAX_INVOICE" || d.document_type === "BILL_OF_SUPPLY")
-    .reduce((s, d) => s + Number(d.grand_total), 0);
-  const totalGstCollected = docs
-    .filter((d) => d.document_type === "TAX_INVOICE")
-    .reduce((s, d) => s + Number(d.total_tax), 0);
-  const totalUnpaid = docs
-    .filter((d) => d.document_type === "TAX_INVOICE" && d.payment_status !== "PAID")
-    .reduce((s, d) => s + (Number(d.grand_total) - Number(d.amount_paid)), 0);
+  const feeReceipts = (
+    activeType === "ALL" || activeType === "PAYMENT_ACKNOWLEDGEMENT"
+      ? academyDash?.recent_receipts || []
+      : []
+  ).filter((r: any) => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      String(r.invoice_number || "").toLowerCase().includes(q) ||
+      String(r.student_name || "").toLowerCase().includes(q) ||
+      String(r.student_ia_number || "").toLowerCase().includes(q)
+    );
+  });
+
+  const handleFeeWhatsAppShare = (r: any) => {
+    const label = String(r.document_type || "PAYMENT_ACKNOWLEDGEMENT").replace(/_/g, " ");
+    const msg = `Hello,\n\nHere are the fee payment details for *${r.student_name || "Student"}* (${r.student_ia_number || ""}):\nDocument No: *${r.invoice_number}*\nDocument Type: ${label}\nAmount Paid: *${formatCurrency(r.payment_amount)}*\nCumulative Paid: ${formatCurrency(r.total_paid_snapshot)}\nRemaining Balance: ${formatCurrency(r.remaining_balance_snapshot)}`;
+    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank");
+  };
+
+  const feeCollected =
+    activeType === "ALL" || activeType === "PAYMENT_ACKNOWLEDGEMENT"
+      ? Number(academyDash?.total_collected || 0)
+      : 0;
+  const feePending =
+    activeType === "ALL" || activeType === "PAYMENT_ACKNOWLEDGEMENT"
+      ? Number(academyDash?.total_outstanding || 0)
+      : 0;
+  const feeGst = (
+    activeType === "ALL" || activeType === "PAYMENT_ACKNOWLEDGEMENT"
+      ? academyDash?.recent_receipts || []
+      : []
+  ).reduce(
+    (s: number, r: any) =>
+      s + (r.is_gst_applicable ? Number(r.cgst || 0) + Number(r.sgst || 0) + Number(r.igst || 0) : 0),
+    0
+  );
+
+  const totalSales =
+    docs
+      .filter((d) => d.document_type === "TAX_INVOICE" || d.document_type === "BILL_OF_SUPPLY")
+      .reduce((s, d) => s + Number(d.grand_total), 0) + feeCollected;
+  const totalGstCollected =
+    docs
+      .filter((d) => d.document_type === "TAX_INVOICE")
+      .reduce((s, d) => s + Number(d.total_tax), 0) + feeGst;
+  const totalUnpaid =
+    docs
+      .filter((d) => d.document_type === "TAX_INVOICE" && d.payment_status !== "PAID")
+      .reduce((s, d) => s + (Number(d.grand_total) - Number(d.amount_paid)), 0) + feePending;
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
@@ -417,16 +468,86 @@ export default function BillingPage() {
                     Loading billing documents...
                   </td>
                 </tr>
-              ) : docs.length === 0 ? (
+              ) : docs.length === 0 && feeReceipts.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-14 text-center text-slate-400">
                     <Receipt className="h-8 w-8 mx-auto text-slate-300 mb-2" />
-                    <p className="font-semibold text-slate-600">No billing documents yet</p>
-                    <p className="text-xs mt-1">Click &quot;Create New Bill / Quote&quot; to make your first GST Invoice or Quotation.</p>
+                    <p className="font-semibold text-slate-600">No billing or fee documents yet</p>
+                    <p className="text-xs mt-1">Click &quot;Create New Bill / Quote&quot; to make a GST Invoice or Quotation.</p>
                   </td>
                 </tr>
               ) : (
-                docs.map((doc) => (
+                <>
+                  {feeReceipts.map((r: any) => {
+                    const isFeePaid = Number(r.remaining_balance_snapshot) <= 0;
+                    const gstAmt = r.is_gst_applicable
+                      ? Number(r.cgst || 0) + Number(r.sgst || 0) + Number(r.igst || 0)
+                      : 0;
+                    const displayDate =
+                      r.payment_date ||
+                      (r.payment_detection_timestamp ? String(r.payment_detection_timestamp).slice(0, 10) : "") ||
+                      (r.created_at ? String(r.created_at).slice(0, 10) : "—");
+                    return (
+                      <tr key={`fee-${r.id}`} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-3.5 px-4">
+                          <p className="font-bold text-navy-900">{r.invoice_number}</p>
+                          <span className="inline-block mt-0.5 px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                            {String(r.document_type || "PAYMENT_ACKNOWLEDGEMENT").replace(/_/g, " ")}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <p className="font-semibold text-slate-900">{r.student_name || "Student"}</p>
+                          <p className="text-[11px] text-slate-500 font-mono">
+                            {r.student_ia_number || "—"}
+                            {r.academic_year ? ` · AY ${r.academic_year}` : ""}
+                          </p>
+                        </td>
+                        <td className="py-3.5 px-4 text-slate-600">{displayDate}</td>
+                        <td className="py-3.5 px-4">
+                          <span className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">
+                            Fee Payment · {r.is_gst_applicable ? "GST" : "Non-GST"}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 text-right font-mono font-bold text-navy-900">
+                          {formatCurrency(r.payment_amount)}
+                          <span className="block text-[10px] text-slate-500 font-normal">
+                            Paid: {formatCurrency(r.total_paid_snapshot)} · Bal: {formatCurrency(r.remaining_balance_snapshot)}
+                            {gstAmt > 0 ? ` · GST: ${formatCurrency(gstAmt)}` : ""}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 text-center">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              isFeePaid ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
+                            }`}
+                          >
+                            {isFeePaid ? "PAID" : "PARTIAL"}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <a
+                              href={r.pdf_download_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="p-1.5 rounded-lg bg-slate-100 hover:bg-blue-100 text-slate-700 hover:text-blue-700 transition-colors"
+                              title="Download Fee Document PDF"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                            </a>
+                            <button
+                              onClick={() => handleFeeWhatsAppShare(r)}
+                              className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 transition-colors"
+                              title="Share on WhatsApp"
+                            >
+                              <Share2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {docs.map((doc) => (
                   <tr key={doc.id} className="hover:bg-slate-50/80 transition-colors">
                     <td className="py-3.5 px-4">
                       <p className="font-bold text-navy-900">{doc.document_number}</p>
@@ -528,7 +649,8 @@ export default function BillingPage() {
                       </div>
                     </td>
                   </tr>
-                ))
+                ))}
+                </>
               )}
             </tbody>
           </table>

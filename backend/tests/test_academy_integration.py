@@ -672,7 +672,7 @@ def test_cumulative_payment_acknowledgement_three_doc_types_retention_and_maskin
     a1 = ack1.json()
     assert a1["duplicate"] is False
     assert a1["document_type"] == "PAYMENT_ACKNOWLEDGEMENT"
-    assert a1["invoice_number"].startswith("IA-ACK-")
+    assert a1["invoice_number"] == "ROLL-2026-101 payment"
     assert a1["payment_reference"] is None
     assert a1["automation_event_id"] == "evt-live-ack-001"
     assert float(a1["previously_paid_amount"]) == 0.0
@@ -717,6 +717,7 @@ def test_cumulative_payment_acknowledgement_three_doc_types_retention_and_maskin
         },
     )
     assert ack2.status_code == 200
+    assert ack2.json()["invoice_number"] == "ROLL-2026-101 payment 2"
     assert float(ack2.json()["remaining_balance"]) == 0.0
 
     # Verify PII masking in AuditLog entries (no unmasked roll number stored in log details)
@@ -822,7 +823,7 @@ def test_production_acknowledgement_pdf_formatting_boards_and_edge_cases(client,
     r1 = client.post("/api/v1/integrations/academy/payments", headers={**hdr, "Idempotency-Key": p1["automation_event_id"]}, json=p1)
     assert r1.status_code == 200, r1.text
     j1 = r1.json()
-    assert j1["invoice_number"].startswith("IA-ACK-")
+    assert j1["invoice_number"] == "IA-EDGE-001 payment"
     assert j1["receipt_number"] == j1["invoice_number"]
     assert j1["mock_mode"] is False
 
@@ -966,9 +967,21 @@ def test_production_dashboard_excludes_synthetic_and_admin_user_management(clien
         "pending_balance": 15000,
         "automation_event_id": "PYTEST-TX-0999",
     }
+    issued_docs = {}
     for payload in (real_p, syn_p1, syn_p2):
         r = client.post("/api/v1/integrations/academy/payments", headers=api_hdr, json=payload)
         assert r.status_code == 200, r.text
+        issued_docs[payload["roll_number"]] = r.json()["invoice_number"]
+    assert issued_docs["IA188"] == "IA188 payment"
+
+    # Mock PAYMENT_ACKNOWLEDGEMENT uses MOCK-<admission_number> payment without touching live totals
+    mock_ack = client.post(
+        "/api/v1/integrations/academy/payments",
+        headers=api_hdr,
+        json={**real_p, "automation_event_id": "MOCK-FEE-ACK-195-1", "mock_mode": True},
+    )
+    assert mock_ack.status_code == 200, mock_ack.text
+    assert mock_ack.json()["invoice_number"] == "MOCK-IA188 payment"
 
     # Default live dashboard excludes synthetic rows without deleting them
     prod_dash = client.get("/api/v1/integrations/academy/dashboard?mock_mode=false", headers=api_hdr).json()

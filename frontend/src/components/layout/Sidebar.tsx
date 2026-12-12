@@ -11,25 +11,21 @@ import {
   BarChart3,
   Settings,
   Receipt,
-  Plug,
   ShieldCheck,
   Server,
   ChevronLeft,
   X,
-  Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api-client";
 
 const primaryNavigation = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-  { name: "Academy & API", href: "/integrations", icon: Plug },
   { name: "Documents", href: "/documents", icon: FileText },
   { name: "Upload", href: "/upload", icon: UploadCloud },
   { name: "Billing", href: "/billing", icon: Receipt },
   { name: "Approvals", href: "/approvals", icon: CheckCircle2 },
   { name: "Reports", href: "/reports", icon: BarChart3 },
-  { name: "Users & Admin", href: "/users", icon: Users },
 ];
 
 interface SidebarProps {
@@ -135,12 +131,12 @@ export function Sidebar({ isOpen = true, onClose }: SidebarProps) {
           href="/settings"
           className={cn(
             "flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium transition-colors",
-            pathname.startsWith("/settings")
+            pathname.startsWith("/settings") || pathname.startsWith("/users") || pathname.startsWith("/integrations")
               ? "bg-blue-600 text-white font-semibold"
               : "text-slate-300 hover:bg-navy-800/80 hover:text-white"
           )}
         >
-          <Settings className={cn("h-4 w-4 shrink-0", pathname.startsWith("/settings") ? "text-white" : "text-slate-400")} />
+          <Settings className={cn("h-4 w-4 shrink-0", pathname.startsWith("/settings") || pathname.startsWith("/users") || pathname.startsWith("/integrations") ? "text-white" : "text-slate-400")} />
           <span>Settings</span>
         </Link>
 

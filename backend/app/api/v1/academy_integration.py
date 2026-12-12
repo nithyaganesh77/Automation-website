@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import hashlib
 import threading
@@ -126,8 +127,49 @@ def _get_or_create_config(db: Session, org_id: str) -> AcademyIntegrationConfig:
     return cfg
 
 
-def _allocate_invoice_number(db: Session, org_id: str, doc_type: str, is_mock: bool) -> str:
-    """Transaction-safe sequential invoice/receipt/acknowledgement numbering."""
+def _allocate_invoice_number(
+    db: Session,
+    org_id: str,
+    doc_type: str,
+    is_mock: bool,
+    admission_number: Optional[str] = None,
+    installment_number: Optional[int] = None,
+) -> str:
+    """
+    Transaction-safe sequential / student-based numbering.
+    For PAYMENT_ACKNOWLEDGEMENT: '<admission_number> payment' (or 'MOCK-<admission_number> payment'),
+    appending ' 2', ' 3', ... for subsequent installments / uniqueness.
+    """
+    if doc_type == "PAYMENT_ACKNOWLEDGEMENT" and admission_number:
+        clean_adm = re.sub(r"[^A-Za-z0-9._-]+", "", admission_number.strip()) or "STUDENT"
+        prefix = "MOCK-" if is_mock else ""
+        base_num = f"{prefix}{clean_adm} payment"
+        with _sequence_lock:
+            exists = (
+                db.query(AcademyPaymentReceipt.id)
+                .filter(
+                    AcademyPaymentReceipt.organization_id == org_id,
+                    AcademyPaymentReceipt.invoice_number == base_num,
+                )
+                .first()
+            )
+            if not exists:
+                return base_num
+            suffix = max(2, installment_number or 2)
+            while True:
+                candidate = f"{base_num} {suffix}"
+                exists = (
+                    db.query(AcademyPaymentReceipt.id)
+                    .filter(
+                        AcademyPaymentReceipt.organization_id == org_id,
+                        AcademyPaymentReceipt.invoice_number == candidate,
+                    )
+                    .first()
+                )
+                if not exists:
+                    return candidate
+                suffix += 1
+
     year = datetime.now(timezone.utc).strftime("%Y")
     prefix_map = {
         "PAYMENT_ACKNOWLEDGEMENT": "ACK",
@@ -558,7 +600,14 @@ def record_academy_payment(
 
     # 4. Atomic Sequence Allocation, Student Ledger Update, PDF Generation & BYTEA Commit
     try:
-        invoice_number = _allocate_invoice_number(db, org_id, doc_type, is_mock)
+        invoice_number = _allocate_invoice_number(
+            db,
+            org_id,
+            doc_type,
+            is_mock,
+            admission_number=ia_num,
+            installment_number=resolved_inst,
+        )
 
         if not student_acc:
             student_acc = StudentFeeAccount(
@@ -876,6 +925,7 @@ def download_academy_pdf(
     if not receipt:
         raise HTTPException(status_code=404, detail="PDF document not found.")
 
+    safe_fname = re.sub(r'["\r\n\\/:*?<>|]+', "_", receipt.invoice_number)
     pdf_blob = db.query(AcademyPdfBlob).filter(
         AcademyPdfBlob.receipt_id == receipt.id,
         AcademyPdfBlob.organization_id == org_id,
@@ -888,7 +938,7 @@ def download_academy_pdf(
             content=pdf_blob.pdf_bytes,
             media_type="application/pdf",
             headers={
-                "Content-Disposition": f'inline; filename="{receipt.invoice_number}.pdf"',
+                "Content-Disposition": f'inline; filename="{safe_fname}.pdf"',
                 "X-Content-SHA256": receipt.pdf_sha256,
                 "Cache-Control": "private, max-age=300",
             },
@@ -905,7 +955,7 @@ def download_academy_pdf(
     return FileResponse(
         path=real_pdf,
         media_type="application/pdf",
-        filename=f"{receipt.invoice_number}.pdf",
+        filename=f"{safe_fname}.pdf",
     )
 
 
