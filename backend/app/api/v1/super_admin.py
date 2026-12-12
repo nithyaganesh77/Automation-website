@@ -1,18 +1,23 @@
 import os
-from typing import List, Dict, Any
+import re
+from datetime import datetime
+from typing import List, Dict, Any, Optional
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 from sqlalchemy import func, desc
 from app.database.session import get_db, check_db_health
 from app.models.all_models import (
     Organization, User, Document, Invoice, OrganizationMember,
-    Subscription, AgentExecution, AuditLog
+    Subscription, AgentExecution, AuditLog, ApiKey
 )
 from app.schemas.super_admin import (
     SuperAdminMetricsOut, OrganizationOverviewOut, SystemHealthOut
 )
-from app.api.deps import AuthenticatedContext, get_current_user_context
+from app.api.deps import AuthenticatedContext, get_current_user_context, require_roles
+from app.core.security import hash_password
+from app.services.audit_service import AuditService
 from app.services.llm import LLMService
 from app.core.config import settings
 
@@ -155,4 +160,259 @@ def list_all_organizations(
             onboarding_completed=o.onboarding_completed
         ))
     return result
+
+
+# =====================================================================
+# Production Admin User Management & Organization Profile Controls
+# =====================================================================
+class AdminUserDetailOut(BaseModel):
+    id: str
+    email: str
+    full_name: str
+    role: str
+    is_active: bool
+    is_superuser: bool
+    organization_id: str
+    organization_name: str
+    organization_slug: str
+    api_keys_count: int
+    audit_events_count: int
+    documents_count: int
+    last_activity_at: Optional[datetime] = None
+    created_at: datetime
+
+
+class AdminUserCreateRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(..., min_length=10, max_length=128)
+    full_name: str = Field(..., min_length=2, max_length=150)
+    role: str = Field(default="Admin")
+    grant_superuser: bool = False
+
+
+class AdminUserUpdateRequest(BaseModel):
+    full_name: Optional[str] = Field(default=None, min_length=2, max_length=150)
+    role: Optional[str] = None
+    is_active: Optional[bool] = None
+    password: Optional[str] = Field(default=None, min_length=10, max_length=128)
+
+
+class AdminOrgUpdateRequest(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=255)
+    legal_name: Optional[str] = Field(default=None, max_length=255)
+    slug: Optional[str] = Field(default=None, min_length=2, max_length=100)
+    gstin: Optional[str] = Field(default=None, max_length=20)
+    address: Optional[str] = None
+
+
+def _build_admin_user_detail(db: Session, user: User, mem: OrganizationMember, org: Organization) -> AdminUserDetailOut:
+    api_keys_cnt = db.query(func.count(ApiKey.id)).filter(
+        ApiKey.organization_id == org.id,
+        ApiKey.created_by_user_id == user.id,
+    ).scalar() or 0
+    audit_cnt = db.query(func.count(AuditLog.id)).filter(
+        AuditLog.user_id == user.id
+    ).scalar() or 0
+    last_act = db.query(func.max(AuditLog.created_at)).filter(
+        AuditLog.user_id == user.id
+    ).scalar()
+    docs_cnt = db.query(func.count(Document.id)).filter(
+        Document.organization_id == org.id,
+        Document.user_id == user.id,
+    ).scalar() or 0
+    return AdminUserDetailOut(
+        id=user.id,
+        email=user.email,
+        full_name=user.full_name,
+        role=mem.role,
+        is_active=user.is_active,
+        is_superuser=user.is_superuser,
+        organization_id=org.id,
+        organization_name=org.name,
+        organization_slug=org.slug,
+        api_keys_count=api_keys_cnt,
+        audit_events_count=audit_cnt,
+        documents_count=docs_cnt,
+        last_activity_at=last_act,
+        created_at=user.created_at,
+    )
+
+
+@router.get("/users", response_model=List[AdminUserDetailOut])
+def list_admin_users(
+    auth_ctx: AuthenticatedContext = Depends(require_roles(["Super Admin", "Admin", "Organization Owner", "Administrator"])),
+    db: Session = Depends(get_db),
+):
+    """
+    Lists user accounts with full role, organization, status, API key, and audit activity details.
+    Global superusers see all users across all organizations; org admins see their own tenant only.
+    """
+    q = (
+        db.query(User, OrganizationMember, Organization)
+        .join(OrganizationMember, OrganizationMember.user_id == User.id)
+        .join(Organization, Organization.id == OrganizationMember.organization_id)
+    )
+    if not auth_ctx.user.is_superuser and auth_ctx.role != "Super Admin":
+        q = q.filter(OrganizationMember.organization_id == auth_ctx.organization_id)
+
+    rows = q.order_by(desc(User.created_at)).all()
+    return [_build_admin_user_detail(db, u, m, o) for u, m, o in rows]
+
+
+@router.post("/users", response_model=AdminUserDetailOut, status_code=status.HTTP_201_CREATED)
+def create_admin_user(
+    req: AdminUserCreateRequest,
+    auth_ctx: AuthenticatedContext = Depends(require_roles(["Super Admin", "Admin", "Organization Owner", "Administrator"])),
+    db: Session = Depends(get_db),
+):
+    """Create a production user or administrator inside the caller's organization."""
+    allowed_roles = {"Admin", "Organization Owner", "Administrator", "Accountant", "Reviewer", "Read-only User"}
+    if req.role not in allowed_roles:
+        raise HTTPException(status_code=422, detail=f"Role must be one of: {', '.join(sorted(allowed_roles))}")
+
+    email_norm = req.email.strip().lower()
+    if db.query(User).filter(User.email == email_norm).first():
+        raise HTTPException(status_code=400, detail="An account with this email already exists.")
+
+    grant_su = False
+    if req.grant_superuser:
+        active_su_exists = db.query(User).filter(User.is_superuser == True, User.is_active == True).first() is not None
+        if auth_ctx.user.is_superuser or not active_su_exists:
+            grant_su = True
+        else:
+            raise HTTPException(status_code=403, detail="Only an existing platform Super Admin can grant superuser privileges.")
+
+    org = db.query(Organization).filter(Organization.id == auth_ctx.organization_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found.")
+
+    user = User(
+        email=email_norm,
+        hashed_password=hash_password(req.password),
+        full_name=req.full_name.strip(),
+        is_active=True,
+        is_superuser=grant_su,
+    )
+    db.add(user)
+    db.flush()
+
+    mem = OrganizationMember(
+        organization_id=org.id,
+        user_id=user.id,
+        role=req.role,
+    )
+    db.add(mem)
+    db.commit()
+    db.refresh(user)
+    db.refresh(mem)
+
+    AuditService.log_event(
+        db=db,
+        organization_id=org.id,
+        user_id=auth_ctx.user.id,
+        action="ADMIN_USER_CREATED",
+        entity_type="USER",
+        entity_id=user.id,
+        details={"role": req.role, "is_superuser": grant_su},
+    )
+    return _build_admin_user_detail(db, user, mem, org)
+
+
+@router.patch("/users/{user_id}", response_model=AdminUserDetailOut)
+def update_admin_user(
+    user_id: str,
+    req: AdminUserUpdateRequest,
+    auth_ctx: AuthenticatedContext = Depends(require_roles(["Super Admin", "Admin", "Organization Owner", "Administrator"])),
+    db: Session = Depends(get_db),
+):
+    """Update a user's active status, role, name, or password (enforces tenant boundaries)."""
+    q = (
+        db.query(User, OrganizationMember, Organization)
+        .join(OrganizationMember, OrganizationMember.user_id == User.id)
+        .join(Organization, Organization.id == OrganizationMember.organization_id)
+        .filter(User.id == user_id)
+    )
+    if not auth_ctx.user.is_superuser and auth_ctx.role != "Super Admin":
+        q = q.filter(OrganizationMember.organization_id == auth_ctx.organization_id)
+
+    row = q.first()
+    if not row:
+        raise HTTPException(status_code=404, detail="User not found.")
+    user, mem, org = row
+
+    if req.is_active is False and user.id == auth_ctx.user.id:
+        raise HTTPException(status_code=400, detail="Cannot deactivate your own active administrator session.")
+
+    if req.full_name is not None:
+        user.full_name = req.full_name.strip()
+    if req.role is not None:
+        mem.role = req.role.strip()
+    if req.is_active is not None:
+        user.is_active = req.is_active
+    if req.password is not None:
+        user.hashed_password = hash_password(req.password)
+
+    db.commit()
+    db.refresh(user)
+    db.refresh(mem)
+
+    AuditService.log_event(
+        db=db,
+        organization_id=org.id,
+        user_id=auth_ctx.user.id,
+        action="ADMIN_USER_UPDATED",
+        entity_type="USER",
+        entity_id=user.id,
+        details={"is_active": user.is_active, "role": mem.role},
+    )
+    return _build_admin_user_detail(db, user, mem, org)
+
+
+@router.patch("/organization")
+def update_current_organization(
+    req: AdminOrgUpdateRequest,
+    auth_ctx: AuthenticatedContext = Depends(require_roles(["Super Admin", "Admin", "Organization Owner", "Administrator"])),
+    db: Session = Depends(get_db),
+):
+    """Update the current organization's production display name, legal name, slug, or GSTIN without altering org ID."""
+    org = db.query(Organization).filter(Organization.id == auth_ctx.organization_id).first()
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found.")
+
+    if req.name is not None:
+        org.name = req.name.strip()
+    if req.legal_name is not None:
+        org.legal_name = req.legal_name.strip() or None
+    if req.gstin is not None:
+        org.gstin = req.gstin.strip().upper() or None
+    if req.address is not None:
+        org.address = req.address.strip() or None
+    if req.slug is not None:
+        clean_slug = re.sub(r"[^a-z0-9-]+", "-", req.slug.strip().lower()).strip("-")[:50]
+        if clean_slug:
+            conflict = db.query(Organization).filter(Organization.slug == clean_slug, Organization.id != org.id).first()
+            if conflict:
+                raise HTTPException(status_code=400, detail="Slug is already in use by another organization.")
+            org.slug = clean_slug
+
+    db.commit()
+    db.refresh(org)
+
+    AuditService.log_event(
+        db=db,
+        organization_id=org.id,
+        user_id=auth_ctx.user.id,
+        action="ORGANIZATION_PROFILE_UPDATED",
+        entity_type="ORGANIZATION",
+        entity_id=org.id,
+        details={"name": org.name, "slug": org.slug},
+    )
+    return {
+        "id": org.id,
+        "name": org.name,
+        "slug": org.slug,
+        "legal_name": org.legal_name,
+        "gstin": org.gstin,
+        "address": org.address,
+    }
 

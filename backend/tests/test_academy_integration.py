@@ -905,3 +905,136 @@ def test_production_acknowledgement_pdf_formatting_boards_and_edge_cases(client,
     assert float(dash["total_collected"]) == 185535.0
     assert dash["recent_receipts"][0]["student_name"] == long_name
     assert dash["recent_receipts"][0]["receipt_number"] == dash["recent_receipts"][0]["invoice_number"]
+
+
+def test_production_dashboard_excludes_synthetic_and_admin_user_management(client, test_org_and_admin, db_session):
+    """
+    Verifies:
+    - Legacy synthetic / pytest live records are excluded from production dashboard statistics without deletion.
+    - ?include_synthetic=true still reveals archived records.
+    - Organization profile rename preserves org.id cleanly.
+    - Admin user creation (with one-time superuser bootstrap), full user listing, and test user deactivation work cleanly.
+    """
+    old_admin_headers = {"Authorization": f"Bearer {test_org_and_admin['token']}"}
+    old_user = test_org_and_admin["user"]
+    org = test_org_and_admin["org"]
+
+    client.patch(
+        "/api/v1/integrations/academy/config",
+        headers=old_admin_headers,
+        json={"acknowledgement_verified": True, "production_acknowledgements_enabled": True},
+    )
+    key_resp = client.post(
+        "/api/v1/api-keys",
+        headers=old_admin_headers,
+        json={"name": "Live Prod Sync", "scopes": ["academy:read", "academy:write"]},
+    )
+    api_hdr = {"X-API-Key": key_resp.json()["api_key"]}
+
+    # 1. Record 1 real live student + 2 legacy synthetic live records
+    real_p = {
+        "student_name": "Nithya",
+        "roll_number": "IA188",
+        "board": "CBSE",
+        "class": "10",
+        "total_agreed_fee": 24000,
+        "previously_paid_amount": 0,
+        "newly_detected_payment_amount": 6000,
+        "cumulative_paid_amount": 6000,
+        "pending_balance": 18000,
+        "automation_event_id": "FEE-ACK-195-0-TO-6000",
+        "document_type": "PAYMENT_ACKNOWLEDGEMENT",
+        "mock_mode": False,
+    }
+    syn_p1 = {
+        **real_p,
+        "student_name": "TEST DocuMind Student 761D16",
+        "roll_number": "IA-DMVERIFY-761D16",
+        "total_agreed_fee": 30000,
+        "newly_detected_payment_amount": 12000,
+        "cumulative_paid_amount": 12000,
+        "pending_balance": 18000,
+        "automation_event_id": "FEE-ACK-TEST-761D16",
+    }
+    syn_p2 = {
+        **real_p,
+        "student_name": "Pytest Dedup Student",
+        "roll_number": "IA-2026-0999",
+        "total_agreed_fee": 20000,
+        "newly_detected_payment_amount": 5000,
+        "cumulative_paid_amount": 5000,
+        "pending_balance": 15000,
+        "automation_event_id": "PYTEST-TX-0999",
+    }
+    for payload in (real_p, syn_p1, syn_p2):
+        r = client.post("/api/v1/integrations/academy/payments", headers=api_hdr, json=payload)
+        assert r.status_code == 200, r.text
+
+    # Default live dashboard excludes synthetic rows without deleting them
+    prod_dash = client.get("/api/v1/integrations/academy/dashboard?mock_mode=false", headers=api_hdr).json()
+    assert prod_dash["total_students"] == 1
+    assert prod_dash["receipt_count"] == 1
+    assert float(prod_dash["total_agreed_fees"]) == 24000.0
+    assert float(prod_dash["total_collected"]) == 6000.0
+    assert float(prod_dash["total_outstanding"]) == 18000.0
+    assert prod_dash["excluded_synthetic_students"] == 2
+    assert prod_dash["excluded_synthetic_receipts"] == 2
+
+    all_dash = client.get("/api/v1/integrations/academy/dashboard?mock_mode=false&include_synthetic=true", headers=api_hdr).json()
+    assert all_dash["total_students"] == 3
+    assert all_dash["receipt_count"] == 3
+
+    # 2. Rename org cleanly without changing org.id
+    rename = client.patch(
+        "/api/v1/admin/organization",
+        headers=old_admin_headers,
+        json={"name": "Intellekt Academy", "legal_name": "Intellekt Academy", "slug": "intellekt-academy"},
+    )
+    assert rename.status_code == 200
+    assert rename.json()["id"] == org.id
+    assert rename.json()["name"] == "Intellekt Academy"
+
+    # 3. Create production superuser admin, log in, list all users, and disable test login
+    create_u = client.post(
+        "/api/v1/admin/users",
+        headers=old_admin_headers,
+        json={
+            "email": "admin@intellektacademy.in",
+            "password": "ProdStrongPassword!2026",
+            "full_name": "Intellekt Academy Admin",
+            "role": "Admin",
+            "grant_superuser": True,
+        },
+    )
+    assert create_u.status_code == 201, create_u.text
+    assert create_u.json()["is_superuser"] is True
+
+    new_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@intellektacademy.in", "password": "ProdStrongPassword!2026"},
+    )
+    assert new_login.status_code == 200
+    new_hdr = {"Authorization": f"Bearer {new_login.json()['access_token']}"}
+    assert new_login.json()["user"]["organization"]["name"] == "Intellekt Academy"
+
+    users_list = client.get("/api/v1/admin/users", headers=new_hdr)
+    assert users_list.status_code == 200
+    emails = {u["email"]: u for u in users_list.json()}
+    assert "admin@intellektacademy.in" in emails
+    assert old_user.email in emails
+    assert emails["admin@intellektacademy.in"]["organization_name"] == "Intellekt Academy"
+
+    # Disable legacy test user and verify it can no longer sign in
+    deact = client.patch(
+        f"/api/v1/admin/users/{old_user.id}",
+        headers=new_hdr,
+        json={"is_active": False},
+    )
+    assert deact.status_code == 200
+    assert deact.json()["is_active"] is False
+
+    old_retry = client.post(
+        "/api/v1/auth/login",
+        json={"email": old_user.email, "password": "Password123!"},
+    )
+    assert old_retry.status_code in (401, 403)

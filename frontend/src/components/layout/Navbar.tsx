@@ -26,6 +26,18 @@ export function Navbar({ sidebarOpen = true, onToggleSidebar }: NavbarProps) {
       } catch {}
     }
 
+    // Refresh user & organization profile so renames appear immediately
+    api.get<any>("/auth/me")
+      .then((me) => {
+        if (me && me.email) {
+          setUser(me);
+          try {
+            localStorage.setItem("documind_user", JSON.stringify(me));
+          } catch {}
+        }
+      })
+      .catch(() => {});
+
     // Fetch in-app notifications
     api.get<any[]>("/notifications")
       .then((data) => setNotifications(data))

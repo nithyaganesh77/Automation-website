@@ -24,6 +24,7 @@ import { formatCurrency } from "@/lib/utils";
 export default function IntegrationsPage() {
   const [activeTab, setActiveTab] = useState<"academy" | "apikeys" | "config">("academy");
   const [mockMode, setMockMode] = useState(false);
+  const [includeSynthetic, setIncludeSynthetic] = useState(false);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [yearFilter, setYearFilter] = useState("ALL");
@@ -64,7 +65,9 @@ export default function IntegrationsPage() {
     setLoading(true);
     try {
       const [dashRes, keysRes, cfgRes] = await Promise.all([
-        api.get<any>(`/integrations/academy/dashboard?mock_mode=${mockMode}`),
+        api.get<any>(
+          `/integrations/academy/dashboard?mock_mode=${mockMode}&include_synthetic=${includeSynthetic}`
+        ),
         api.get<any[]>("/api-keys"),
         api.get<any>("/integrations/academy/config"),
       ]);
@@ -94,7 +97,7 @@ export default function IntegrationsPage() {
 
   useEffect(() => {
     fetchAll();
-  }, [mockMode]);
+  }, [mockMode, includeSynthetic]);
 
   const handleCreateKey = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -325,6 +328,17 @@ export default function IntegrationsPage() {
                     </option>
                   ))}
                 </select>
+                {!mockMode && (
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 font-medium cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={includeSynthetic}
+                      onChange={(e) => setIncludeSynthetic(e.target.checked)}
+                      className="rounded border-slate-300"
+                    />
+                    Include Legacy Synthetic ({dashboard.excluded_synthetic_students || 0})
+                  </label>
+                )}
                 <button
                   onClick={fetchAll}
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 font-semibold text-slate-700"
@@ -332,6 +346,11 @@ export default function IntegrationsPage() {
                   <RefreshCw className="h-3.5 w-3.5" /> Refresh
                 </button>
               </div>
+              {!mockMode && !includeSynthetic && (dashboard.excluded_synthetic_students || 0) > 0 && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800">
+                  Excluded {dashboard.excluded_synthetic_students} legacy pre-cutover synthetic/test accounts ({dashboard.excluded_synthetic_receipts || 0} documents) from production metrics. Historical records remain preserved.
+                </div>
+              )}
 
               {/* Student Fee Accounts Table */}
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">

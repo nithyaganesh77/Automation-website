@@ -909,15 +909,53 @@ def download_academy_pdf(
     )
 
 
+def _is_synthetic_student(student: StudentFeeAccount) -> bool:
+    """
+    Deterministically classifies pre-cutover synthetic, pytest, demo, or verification
+    student records so they are excluded from live production statistics without deleting rows.
+    """
+    ia = (student.ia_admission_number or "").strip().upper()
+    roll = (student.roll_number or "").strip().upper()
+    name = (student.student_name or "").strip().lower()
+
+    synthetic_prefixes = (
+        "IA-DMVERIFY",
+        "IA-TEST",
+        "IA-MOCK",
+        "IA-DEMO",
+        "IA-PYTEST",
+        "IA-NEON",
+        "IA-FINAL",
+        "IA-PR-FEE",
+        "IA74278",
+        "ROLL-TEST",
+        "ROLL-ACK",
+    )
+    if any(ia.startswith(p) or roll.startswith(p) for p in synthetic_prefixes):
+        return True
+    synthetic_name_tokens = (
+        "pytest",
+        "test documind",
+        "dedup student",
+        "dummy ",
+        "synthetic ",
+        "demo student",
+    )
+    if any(tok in name for tok in synthetic_name_tokens):
+        return True
+    return False
+
+
 @router.get("/dashboard", response_model=AcademyDashboardResponse)
 def get_academy_dashboard(
     request: Request,
     mock_mode: bool = Query(False),
+    include_synthetic: bool = Query(False),
     auth_ctx: IntegrationAuthContext = Depends(require_integration_auth("academy:read")),
     db: Session = Depends(get_db),
 ):
     org_id = auth_ctx.organization_id
-    students = (
+    all_students = (
         db.query(StudentFeeAccount)
         .filter(
             StudentFeeAccount.organization_id == org_id,
@@ -926,16 +964,28 @@ def get_academy_dashboard(
         .order_by(desc(StudentFeeAccount.updated_at))
         .all()
     )
-    receipts = (
+    all_receipts = (
         db.query(AcademyPaymentReceipt)
         .filter(
             AcademyPaymentReceipt.organization_id == org_id,
             AcademyPaymentReceipt.is_mock == mock_mode,
         )
         .order_by(desc(AcademyPaymentReceipt.created_at))
-        .limit(50)
+        .limit(200)
         .all()
     )
+
+    excluded_students = 0
+    excluded_receipts = 0
+    if not mock_mode and not include_synthetic:
+        synthetic_student_ids = {s.id for s in all_students if _is_synthetic_student(s)}
+        students = [s for s in all_students if s.id not in synthetic_student_ids]
+        receipts = [r for r in all_receipts if r.student_account_id not in synthetic_student_ids][:50]
+        excluded_students = len(synthetic_student_ids)
+        excluded_receipts = sum(1 for r in all_receipts if r.student_account_id in synthetic_student_ids)
+    else:
+        students = all_students
+        receipts = all_receipts[:50]
 
     total_agreed = sum((s.total_agreed_fee for s in students), Decimal("0.00"))
     total_collected = sum((s.total_paid_amount for s in students), Decimal("0.00"))
@@ -948,6 +998,8 @@ def get_academy_dashboard(
         total_collected=total_collected,
         total_outstanding=total_outstanding,
         receipt_count=len(receipts),
+        excluded_synthetic_students=excluded_students,
+        excluded_synthetic_receipts=excluded_receipts,
         students=students,
         recent_receipts=[_receipt_to_summary_out(request, r, org_id) for r in receipts],
     )

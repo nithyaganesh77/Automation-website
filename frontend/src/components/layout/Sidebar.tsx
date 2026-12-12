@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   ChevronLeft,
   X,
+  Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -25,6 +26,7 @@ const primaryNavigation = [
   { name: "Billing", href: "/billing", icon: Receipt },
   { name: "Approvals", href: "/approvals", icon: CheckCircle2 },
   { name: "Reports", href: "/reports", icon: BarChart3 },
+  { name: "Users & Admin", href: "/users", icon: Users },
 ];
 
 interface SidebarProps {

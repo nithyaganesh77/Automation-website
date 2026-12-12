@@ -327,6 +327,8 @@ class AcademyDashboardResponse(BaseModel):
     total_collected: Decimal
     total_outstanding: Decimal
     receipt_count: int
+    excluded_synthetic_students: int = 0
+    excluded_synthetic_receipts: int = 0
     students: List[StudentFeeAccountOut]
     recent_receipts: List[AcademyReceiptSummaryOut]
 
