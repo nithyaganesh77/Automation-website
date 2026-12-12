@@ -21,7 +21,7 @@ import {
   YAxis,
   Tooltip,
 } from "recharts";
-import { api } from "@/lib/api-client";
+import { api, API_BASE } from "@/lib/api-client";
 import { formatCurrency } from "@/lib/utils";
 import { ExportRecord } from "@/types";
 
@@ -52,7 +52,10 @@ export default function ReportsPage() {
     fetchData();
   }, []);
 
-  const handleTriggerExport = async (format: "EXCEL" | "CSV", exportType: "INVOICES" | "SUPPLIERS") => {
+  const handleTriggerExport = async (
+    format: "EXCEL" | "CSV",
+    exportType: "INVOICES" | "SUPPLIERS" | "ACADEMY_PAYMENTS"
+  ) => {
     setExporting(true);
     setExportSuccess(null);
     try {
@@ -60,9 +63,33 @@ export default function ReportsPage() {
         export_type: exportType,
         format,
       });
-      setExportSuccess(`Successfully generated ${format} export (${res.record_count} records).`);
-      // Trigger download
-      window.open(`/api/v1/reports/exports/${res.id}/download`, "_blank");
+      const tokenRes = await api.post<{ download_token: string; download_url: string }>(
+        `/reports/exports/${res.id}/token`,
+        {}
+      );
+      const downloadUrl = `${API_BASE}/reports/exports/${res.id}/download?token=${encodeURIComponent(
+        tokenRes.download_token
+      )}`;
+      const fileResp = await fetch(downloadUrl);
+      if (!fileResp.ok) {
+        let errDetail = `Download failed (HTTP ${fileResp.status})`;
+        try {
+          const errJson = await fileResp.json();
+          if (errJson?.detail) errDetail = errJson.detail;
+        } catch {}
+        throw new Error(errDetail);
+      }
+      const blob = await fileResp.blob();
+      const ext = format === "CSV" ? "csv" : "xlsx";
+      const objUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objUrl;
+      link.download = `documind_${exportType.toLowerCase()}_${new Date().toISOString().slice(0, 10)}.${ext}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(objUrl);
+      setExportSuccess(`Successfully downloaded ${format} export (${res.record_count} records).`);
     } catch (err: any) {
       alert(err.message || "Export failed");
     } finally {
@@ -82,7 +109,15 @@ export default function ReportsPage() {
         </div>
 
         {/* Quick Export Actions */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            disabled={exporting}
+            onClick={() => handleTriggerExport("EXCEL", "ACADEMY_PAYMENTS")}
+            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-navy-900 hover:bg-navy-800 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-50"
+          >
+            <FileSpreadsheet className="h-4 w-4" />
+            Export Fee Payments (.xlsx)
+          </button>
           <button
             disabled={exporting}
             onClick={() => handleTriggerExport("EXCEL", "INVOICES")}

@@ -13,6 +13,7 @@ import {
   BarChart3,
   TrendingUp,
   Search,
+  Trash2,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -80,6 +81,22 @@ export default function DashboardPage() {
     }, 15000);
     return () => clearInterval(intervalId);
   }, [fetchDashboardData]);
+
+  const handleRemovePayment = async (r: any) => {
+    if (
+      !confirm(
+        `Remove payment "${r.invoice_number}" (${formatCurrency(r.payment_amount, "INR")}) for ${r.student_name || r.student_ia_number}? This removes the payment record and PDF permanently.`
+      )
+    ) {
+      return;
+    }
+    try {
+      await api.delete(`/integrations/academy/payments/${r.id}?confirm_delete=true`);
+      await fetchDashboardData(false);
+    } catch (err: any) {
+      alert(err.message || "Failed to remove payment");
+    }
+  };
 
   const students: any[] = academyDash?.students || [];
   const acknowledgements: any[] = academyDash?.recent_receipts || [];
@@ -693,7 +710,7 @@ export default function DashboardPage() {
                 <th className="py-3 px-4 text-right">Cumulative Paid</th>
                 <th className="py-3 px-4 text-right">Remaining</th>
                 <th className="py-3 px-4">Status &amp; Timestamp</th>
-                <th className="py-3 px-4 text-right">PDF</th>
+                <th className="py-3 px-4 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -739,14 +756,23 @@ export default function DashboardPage() {
                         </div>
                       </td>
                       <td className="py-3 px-4 text-right">
-                        <a
-                          href={r.pdf_download_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-navy-900 hover:bg-navy-800 text-white text-[11px] font-semibold"
-                        >
-                          <Download className="h-3 w-3" /> PDF
-                        </a>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <a
+                            href={r.pdf_download_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-navy-900 hover:bg-navy-800 text-white text-[11px] font-semibold"
+                          >
+                            <Download className="h-3 w-3" /> PDF
+                          </a>
+                          <button
+                            onClick={() => handleRemovePayment(r)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold"
+                            title="Remove Payment"
+                          >
+                            <Trash2 className="h-3 w-3" /> Remove
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );

@@ -1110,6 +1110,118 @@ def delete_student_academy_records(
     return {"status": "deleted", "student_ref": ia_num, "mock_mode": mock_mode, "deleted_receipts": receipt_count}
 
 
+@router.delete("/payments/{receipt_id}")
+def delete_individual_academy_payment(
+    receipt_id: str,
+    confirm_delete: bool = Query(False),
+    auth_ctx: AuthenticatedContext = Depends(require_roles(["Super Admin", "Admin", "Organization Owner", "Administrator"])),
+    db: Session = Depends(get_db),
+):
+    """
+    Authorized removal of an individual payment acknowledgement/receipt and its PDF binary,
+    recalculating the parent student fee account balances deterministically (or deleting the account
+    if no payments remain).
+    """
+    if not confirm_delete:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Explicit confirm_delete=true query parameter is required to remove a payment.",
+        )
+
+    org_id = auth_ctx.organization_id
+    receipt = (
+        db.query(AcademyPaymentReceipt)
+        .filter(
+            AcademyPaymentReceipt.id == receipt_id,
+            AcademyPaymentReceipt.organization_id == org_id,
+        )
+        .first()
+    )
+    if not receipt:
+        raise HTTPException(status_code=404, detail="Payment record not found.")
+
+    student = (
+        db.query(StudentFeeAccount)
+        .filter(
+            StudentFeeAccount.id == receipt.student_account_id,
+            StudentFeeAccount.organization_id == org_id,
+        )
+        .first()
+    )
+
+    removed_invoice_num = receipt.invoice_number
+    removed_amt = receipt.payment_amount
+    is_mock_val = receipt.is_mock
+    student_ref = student.ia_admission_number if student else receipt.id
+
+    if receipt.pdf_storage_path and os.path.exists(receipt.pdf_storage_path):
+        try:
+            os.remove(receipt.pdf_storage_path)
+        except OSError:
+            pass
+
+    db.delete(receipt)
+    db.flush()
+
+    student_deleted = False
+    remaining_count = 0
+    if student:
+        remaining = (
+            db.query(AcademyPaymentReceipt)
+            .filter(
+                AcademyPaymentReceipt.student_account_id == student.id,
+                AcademyPaymentReceipt.organization_id == org_id,
+            )
+            .order_by(AcademyPaymentReceipt.created_at.asc(), AcademyPaymentReceipt.installment_number.asc())
+            .all()
+        )
+        remaining_count = len(remaining)
+        if remaining_count == 0:
+            db.delete(student)
+            student_deleted = True
+        else:
+            running = Decimal("0.00")
+            for idx, r_item in enumerate(remaining, start=1):
+                r_item.previously_paid_snapshot = running
+                running = _q2(running + r_item.payment_amount)
+                r_item.total_paid_snapshot = running
+                r_item.remaining_balance_snapshot = max(Decimal("0.00"), _q2(student.total_agreed_fee - running))
+                r_item.installment_number = idx
+
+            student.total_paid_amount = running
+            student.remaining_balance = max(Decimal("0.00"), _q2(student.total_agreed_fee - running))
+            student.last_installment_number = remaining_count
+            student.next_payment_due_date = (
+                remaining[-1].next_payment_due_date if student.remaining_balance > Decimal("0.00") else None
+            )
+
+    db.commit()
+
+    AuditService.log_event(
+        db=db,
+        organization_id=org_id,
+        user_id=auth_ctx.user.id,
+        action="ACADEMY_PAYMENT_REMOVED",
+        entity_type="ACADEMY_PAYMENT_RECEIPT",
+        entity_id=receipt_id,
+        details={
+            "student_ref_masked": _mask_pii(student_ref),
+            "invoice_number": removed_invoice_num,
+            "removed_amount": str(removed_amt),
+            "mock_mode": is_mock_val,
+            "student_deleted": student_deleted,
+            "remaining_receipts": remaining_count,
+        },
+    )
+    return {
+        "status": "deleted",
+        "receipt_id": receipt_id,
+        "invoice_number": removed_invoice_num,
+        "student_deleted": student_deleted,
+        "remaining_receipts": remaining_count,
+    }
+
+
 @router.post("/retention/purge", response_model=AcademyRetentionPurgeResponse)
 def purge_expired_academy_records(
     req: AcademyRetentionPurgeRequest,

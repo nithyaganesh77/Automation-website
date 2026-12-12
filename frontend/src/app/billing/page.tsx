@@ -334,6 +334,22 @@ export default function BillingPage() {
     window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank");
   };
 
+  const handleRemoveFeePayment = async (r: any) => {
+    if (
+      !confirm(
+        `Remove payment "${r.invoice_number}" (${formatCurrency(r.payment_amount)}) for ${r.student_name || r.student_ia_number}?`
+      )
+    ) {
+      return;
+    }
+    try {
+      await api.delete(`/integrations/academy/payments/${r.id}?confirm_delete=true`);
+      await fetchAll();
+    } catch (err: any) {
+      alert(err.message || "Failed to remove payment");
+    }
+  };
+
   const feeCollected =
     activeType === "ALL" || activeType === "PAYMENT_ACKNOWLEDGEMENT"
       ? Number(academyDash?.total_collected || 0)
@@ -541,6 +557,13 @@ export default function BillingPage() {
                               title="Share on WhatsApp"
                             >
                               <Share2 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleRemoveFeePayment(r)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                              title="Remove Payment"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
                             </button>
                           </div>
                         </td>

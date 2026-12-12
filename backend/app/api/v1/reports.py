@@ -8,8 +8,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, desc
 from app.database.session import get_db
 from app.models.all_models import (
-    Document, Invoice, DuplicateMatch, ValidationResult, Supplier, ExportRecord, AuditLog, RevokedToken
+    Document, Invoice, DuplicateMatch, ValidationResult, Supplier, ExportRecord, AuditLog, RevokedToken,
+    SalesDocument, AcademyPaymentReceipt, StudentFeeAccount
 )
+from app.api.v1.academy_integration import _is_synthetic_student
 from app.schemas.report import (
     DashboardMetricsOut, ExpenseTrendItem, SupplierSpendItem, ExportRequest, ExportRecordOut
 )
@@ -188,20 +190,103 @@ def create_export(
         invoices = db.query(Invoice).filter(Invoice.organization_id == org_id).all()
         for inv in invoices:
             records_to_export.append({
-                "invoice_number": inv.invoice_number,
-                "invoice_date": inv.invoice_date,
-                "due_date": inv.due_date,
-                "supplier_name": inv.supplier_name_raw,
-                "supplier_gstin": inv.supplier_gstin_raw,
-                "customer_name": inv.customer_name_raw,
+                "document_number": inv.invoice_number,
+                "source_type": "UPLOADED_INVOICE",
+                "date": inv.invoice_date,
+                "due_date": inv.due_date or "",
+                "party_or_student_name": inv.supplier_name_raw or inv.customer_name_raw or "",
+                "reference_or_gstin": inv.supplier_gstin_raw or "",
                 "currency": inv.currency,
                 "taxable_amount": float(inv.taxable_amount),
                 "cgst": float(inv.cgst),
                 "sgst": float(inv.sgst),
                 "igst": float(inv.igst),
                 "total_tax": float(inv.total_tax),
-                "grand_total": float(inv.grand_total),
-                "status": inv.status
+                "amount": float(inv.grand_total),
+                "remaining_balance": 0.0,
+                "status": inv.status,
+            })
+
+        sales_docs = db.query(SalesDocument).filter(SalesDocument.organization_id == org_id).order_by(desc(SalesDocument.created_at)).all()
+        for sd in sales_docs:
+            records_to_export.append({
+                "document_number": sd.document_number,
+                "source_type": sd.document_type,
+                "date": sd.document_date,
+                "due_date": sd.due_date or "",
+                "party_or_student_name": sd.party_name,
+                "reference_or_gstin": sd.party_gstin or "",
+                "currency": "INR",
+                "taxable_amount": float(sd.taxable_amount),
+                "cgst": float(sd.cgst),
+                "sgst": float(sd.sgst),
+                "igst": float(sd.igst),
+                "total_tax": float(sd.total_tax),
+                "amount": float(sd.grand_total),
+                "remaining_balance": max(0.0, float(sd.grand_total) - float(sd.amount_paid)),
+                "status": sd.payment_status,
+            })
+
+        live_receipts = (
+            db.query(AcademyPaymentReceipt, StudentFeeAccount)
+            .join(StudentFeeAccount, StudentFeeAccount.id == AcademyPaymentReceipt.student_account_id)
+            .filter(
+                AcademyPaymentReceipt.organization_id == org_id,
+                AcademyPaymentReceipt.is_mock == False,
+            )
+            .order_by(desc(AcademyPaymentReceipt.created_at))
+            .all()
+        )
+        for rec, st in live_receipts:
+            if _is_synthetic_student(st):
+                continue
+            rem_bal = float(rec.remaining_balance_snapshot)
+            records_to_export.append({
+                "document_number": rec.invoice_number,
+                "source_type": rec.document_type,
+                "date": rec.payment_date or rec.payment_detection_timestamp or rec.created_at.strftime("%Y-%m-%d"),
+                "due_date": rec.next_payment_due_date or "",
+                "party_or_student_name": f"{st.student_name} ({st.ia_admission_number})",
+                "reference_or_gstin": rec.automation_event_id or rec.transaction_reference or st.ia_admission_number,
+                "currency": "INR",
+                "taxable_amount": float(rec.taxable_amount),
+                "cgst": float(rec.cgst),
+                "sgst": float(rec.sgst),
+                "igst": float(rec.igst),
+                "total_tax": float(rec.cgst + rec.sgst + rec.igst),
+                "amount": float(rec.payment_amount),
+                "remaining_balance": rem_bal,
+                "status": "PAID" if rem_bal <= 0 else "PARTIAL",
+            })
+    elif req.export_type == "ACADEMY_PAYMENTS":
+        live_receipts = (
+            db.query(AcademyPaymentReceipt, StudentFeeAccount)
+            .join(StudentFeeAccount, StudentFeeAccount.id == AcademyPaymentReceipt.student_account_id)
+            .filter(
+                AcademyPaymentReceipt.organization_id == org_id,
+                AcademyPaymentReceipt.is_mock == False,
+            )
+            .order_by(desc(AcademyPaymentReceipt.created_at))
+            .all()
+        )
+        for rec, st in live_receipts:
+            if _is_synthetic_student(st):
+                continue
+            rem_bal = float(rec.remaining_balance_snapshot)
+            records_to_export.append({
+                "document_number": rec.invoice_number,
+                "document_type": rec.document_type,
+                "student_name": st.student_name,
+                "admission_number": st.ia_admission_number,
+                "class_board": st.class_board,
+                "academic_year": rec.academic_year or st.academic_year or "",
+                "agreed_fee": float(st.total_agreed_fee),
+                "previously_paid": float(rec.previously_paid_snapshot or 0),
+                "payment_amount": float(rec.payment_amount),
+                "cumulative_paid": float(rec.total_paid_snapshot),
+                "remaining_balance": rem_bal,
+                "payment_status": "Fully Paid" if rem_bal <= 0 else "Partially Paid",
+                "timestamp": rec.payment_detection_timestamp or rec.payment_date or rec.created_at.strftime("%Y-%m-%d %H:%M"),
             })
     elif req.export_type == "SUPPLIERS":
         suppliers = db.query(Supplier).filter(Supplier.organization_id == org_id).all()
@@ -337,7 +422,8 @@ def download_export_file(
     # Prevent local file inclusion (LFI) & path traversal
     file_real_path = os.path.abspath(rec.file_path)
     allowed_storage = os.path.abspath("storage")
-    if not file_real_path.startswith(allowed_storage):
+    allowed_upload = os.path.abspath(settings.UPLOAD_DIR)
+    if not (file_real_path.startswith(allowed_storage) or file_real_path.startswith(allowed_upload)):
         raise HTTPException(status_code=403, detail="Access denied: invalid storage path.")
 
     filename = os.path.basename(rec.file_path)

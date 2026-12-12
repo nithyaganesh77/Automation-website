@@ -1,4 +1,4 @@
-const API_BASE = (typeof process !== "undefined" && process.env.NEXT_PUBLIC_API_URL)
+export const API_BASE = (typeof process !== "undefined" && process.env.NEXT_PUBLIC_API_URL)
   ? `${process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, '')}/api/v1`
   : "/api/v1";
 

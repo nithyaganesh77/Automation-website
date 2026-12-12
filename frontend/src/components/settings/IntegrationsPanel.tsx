@@ -183,6 +183,22 @@ export function IntegrationsPanel() {
     }
   };
 
+  const handleRemovePayment = async (r: any) => {
+    if (
+      !confirm(
+        `Remove payment "${r.invoice_number}" (${formatCurrency(r.payment_amount)}) for ${r.student_name || r.student_ia_number}?`
+      )
+    ) {
+      return;
+    }
+    try {
+      await api.delete(`/integrations/academy/payments/${r.id}?confirm_delete=true`);
+      await fetchAll();
+    } catch (err: any) {
+      alert(err.message || "Failed to remove payment");
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -424,7 +440,7 @@ export function IntegrationsPanel() {
                         <th className="py-3 px-4">Observed / Generated</th>
                         <th className="py-3 px-4 text-right">Newly Detected</th>
                         <th className="py-3 px-4 text-right">Cumulative / Remaining</th>
-                        <th className="py-3 px-4 text-right">PDF</th>
+                        <th className="py-3 px-4 text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -476,14 +492,23 @@ export function IntegrationsPanel() {
                               <div className="text-[11px] text-amber-700">Bal: {formatCurrency(r.remaining_balance_snapshot)}</div>
                             </td>
                             <td className="py-3 px-4 text-right">
-                              <a
-                                href={r.pdf_download_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-navy-900 hover:bg-navy-800 text-white text-[11px] font-semibold"
-                              >
-                                <Download className="h-3 w-3" /> PDF
-                              </a>
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                <a
+                                  href={r.pdf_download_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-navy-900 hover:bg-navy-800 text-white text-[11px] font-semibold"
+                                >
+                                  <Download className="h-3 w-3" /> PDF
+                                </a>
+                                <button
+                                  onClick={() => handleRemovePayment(r)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold"
+                                  title="Remove Payment"
+                                >
+                                  <Trash2 className="h-3 w-3" /> Remove
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         ))

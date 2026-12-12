@@ -1183,3 +1183,110 @@ def test_platform_super_admin_control_center_and_tenant_separation(client, test_
     scoped_emails = {u["email"] for u in scoped_users.json()}
     assert "tenant_admin_prod@intellektacademy.in" in scoped_emails
     assert "superadmin@documind.ai" not in scoped_emails
+
+
+def test_export_download_includes_academy_payments_and_remove_individual_payment(client, test_org_and_admin):
+    """
+    Verifies:
+    - Live non-synthetic Academy payments are included in /reports/exports (INVOICES and ACADEMY_PAYMENTS) for EXCEL and CSV.
+    - Signed download tokens work cleanly against UPLOAD_DIR exports.
+    - DELETE /integrations/academy/payments/{receipt_id}?confirm_delete=true removes an individual payment,
+      recalculates remaining balances deterministically, and deletes the student ledger when zero payments remain.
+    """
+    admin_hdr = {"Authorization": f"Bearer {test_org_and_admin['token']}"}
+    client.patch(
+        "/api/v1/integrations/academy/config",
+        headers=admin_hdr,
+        json={"acknowledgement_verified": True, "production_acknowledgements_enabled": True},
+    )
+    key_resp = client.post(
+        "/api/v1/api-keys",
+        headers=admin_hdr,
+        json={"name": "Export & Delete Key", "scopes": ["academy:read", "academy:write"]},
+    )
+    api_hdr = {"X-API-Key": key_resp.json()["api_key"]}
+
+    # Record 2 installments for a live student
+    p1 = client.post(
+        "/api/v1/integrations/academy/payments",
+        headers=api_hdr,
+        json={
+            "student_name": "Aarav Export",
+            "roll_number": "IA901",
+            "board": "CBSE",
+            "class": "10",
+            "total_agreed_fee": 25000,
+            "previously_paid_amount": 0,
+            "newly_detected_payment_amount": 10000,
+            "cumulative_paid_amount": 10000,
+            "pending_balance": 15000,
+            "automation_event_id": "FEE-ACK-901-1",
+            "document_type": "PAYMENT_ACKNOWLEDGEMENT",
+            "mock_mode": False,
+        },
+    )
+    assert p1.status_code == 200, p1.text
+    r1_id = p1.json()["document_id"]
+
+    p2 = client.post(
+        "/api/v1/integrations/academy/payments",
+        headers=api_hdr,
+        json={
+            "student_name": "Aarav Export",
+            "roll_number": "IA901",
+            "board": "CBSE",
+            "class": "10",
+            "total_agreed_fee": 25000,
+            "previously_paid_amount": 10000,
+            "newly_detected_payment_amount": 5000,
+            "cumulative_paid_amount": 15000,
+            "pending_balance": 10000,
+            "automation_event_id": "FEE-ACK-901-2",
+            "document_type": "PAYMENT_ACKNOWLEDGEMENT",
+            "mock_mode": False,
+        },
+    )
+    assert p2.status_code == 200, p2.text
+    r2_id = p2.json()["document_id"]
+
+    # Export EXCEL (INVOICES) + CSV (ACADEMY_PAYMENTS) and download via signed token
+    for fmt, etype in [("EXCEL", "INVOICES"), ("CSV", "ACADEMY_PAYMENTS")]:
+        exp = client.post("/api/v1/reports/exports", headers=admin_hdr, json={"export_type": etype, "format": fmt})
+        assert exp.status_code == 200, exp.text
+        assert exp.json()["record_count"] >= 2
+        exp_id = exp.json()["id"]
+
+        tok = client.post(f"/api/v1/reports/exports/{exp_id}/token", headers=admin_hdr)
+        assert tok.status_code == 200
+        dl = client.get(f"/api/v1/reports/exports/{exp_id}/download?token={tok.json()['download_token']}")
+        assert dl.status_code == 200
+        if fmt == "CSV":
+            assert "IA901" in dl.text
+            assert "IA901 payment" in dl.text
+        else:
+            assert dl.content[:2] == b"PK"
+
+    # Reject deletion without confirm_delete=true
+    no_confirm = client.delete(f"/api/v1/integrations/academy/payments/{r2_id}", headers=admin_hdr)
+    assert no_confirm.status_code == 400
+
+    # Delete 2nd installment -> recalculates paid=10000, remaining=15000
+    del2 = client.delete(f"/api/v1/integrations/academy/payments/{r2_id}?confirm_delete=true", headers=admin_hdr)
+    assert del2.status_code == 200, del2.text
+    assert del2.json()["student_deleted"] is False
+    assert del2.json()["remaining_receipts"] == 1
+
+    dash_after_one = client.get("/api/v1/integrations/academy/dashboard?mock_mode=false", headers=admin_hdr).json()
+    assert dash_after_one["total_students"] == 1
+    assert float(dash_after_one["total_collected"]) == 10000.0
+    assert float(dash_after_one["total_outstanding"]) == 15000.0
+
+    # Delete 1st (last) installment -> removes student account cleanly
+    del1 = client.delete(f"/api/v1/integrations/academy/payments/{r1_id}?confirm_delete=true", headers=admin_hdr)
+    assert del1.status_code == 200
+    assert del1.json()["student_deleted"] is True
+    assert del1.json()["remaining_receipts"] == 0
+
+    dash_empty = client.get("/api/v1/integrations/academy/dashboard?mock_mode=false", headers=admin_hdr).json()
+    assert dash_empty["total_students"] == 0
+    assert dash_empty["receipt_count"] == 0
