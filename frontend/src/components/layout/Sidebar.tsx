@@ -30,10 +30,19 @@ const primaryNavigation = [
 
 interface SidebarProps {
   isOpen?: boolean;
+  isHovered?: boolean;
   onClose?: () => void;
+  onMouseEnter?: () => void;
+  onMouseLeave?: () => void;
 }
 
-export function Sidebar({ isOpen = true, onClose }: SidebarProps) {
+export function Sidebar({
+  isOpen = true,
+  isHovered = false,
+  onClose,
+  onMouseEnter,
+  onMouseLeave,
+}: SidebarProps) {
   const pathname = usePathname();
   const [isSuperuser, setIsSuperuser] = useState(false);
 
@@ -54,12 +63,22 @@ export function Sidebar({ isOpen = true, onClose }: SidebarProps) {
       .catch(() => {});
   }, [pathname]);
 
-  if (!isOpen) {
-    return null;
-  }
+  const isVisible = isOpen || isHovered;
+  const isOverlay = !isOpen && isHovered;
 
   return (
-    <aside className="w-60 bg-navy-950 text-slate-300 flex flex-col border-r border-navy-800 shrink-0 select-none z-30">
+    <aside
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      className={cn(
+        "w-60 bg-navy-950 text-slate-300 flex flex-col border-r border-navy-800 shrink-0 select-none z-50 transition-transform duration-200 ease-out",
+        isOpen
+          ? "relative translate-x-0"
+          : "fixed inset-y-0 left-0 shadow-2xl",
+        !isOpen && (isOverlay ? "translate-x-0" : "-translate-x-full pointer-events-none")
+      )}
+      aria-hidden={!isVisible}
+    >
       {/* Brand Header */}
       <div className="h-16 flex items-center justify-between px-5 border-b border-navy-800/80">
         <Link href="/dashboard" className="flex items-center gap-2.5 group">

@@ -10,9 +10,16 @@ import { User } from "@/types";
 interface NavbarProps {
   sidebarOpen?: boolean;
   onToggleSidebar?: () => void;
+  onMenuHoverEnter?: () => void;
+  onMenuHoverLeave?: () => void;
 }
 
-export function Navbar({ sidebarOpen = true, onToggleSidebar }: NavbarProps) {
+export function Navbar({
+  sidebarOpen = true,
+  onToggleSidebar,
+  onMenuHoverEnter,
+  onMenuHoverLeave,
+}: NavbarProps) {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [notifications, setNotifications] = useState<any[]>([]);
@@ -69,8 +76,10 @@ export function Navbar({ sidebarOpen = true, onToggleSidebar }: NavbarProps) {
         {!sidebarOpen && onToggleSidebar && (
           <button
             onClick={onToggleSidebar}
+            onMouseEnter={onMenuHoverEnter}
+            onMouseLeave={onMenuHoverLeave}
             className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-semibold shadow-md shadow-blue-500/25 hover:shadow-lg hover:shadow-blue-500/35 hover:-translate-y-0.5 active:translate-y-0 active:scale-95 transition-all duration-200 mr-2"
-            title="Open Workspace Menu"
+            title="Hover to peek or click to pin Workspace Menu"
           >
             <Menu className="h-4 w-4" />
             <span>Workspace Menu</span>
