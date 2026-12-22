@@ -33,7 +33,10 @@ export interface DocumentSummary {
   updated_at: string;
   error_message?: string;
   supplier_name?: string;
+  customer_name?: string;
   invoice_number?: string;
+  invoice_date?: string;
+  total_tax?: number;
   grand_total?: number;
 }
 

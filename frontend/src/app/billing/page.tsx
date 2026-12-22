@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { formatCurrency } from "@/lib/utils";
-import { SalesDocument, Party, InventoryItem, BusinessExpense } from "@/types";
+import { SalesDocument, Party, InventoryItem, BusinessExpense, DocumentListResponse, DocumentSummary } from "@/types";
 
 const DOC_TYPES = [
   { id: "ALL", label: "All Documents" },
@@ -50,6 +50,7 @@ interface DraftItem {
 export default function BillingPage() {
   const [docs, setDocs] = useState<SalesDocument[]>([]);
   const [expenses, setExpenses] = useState<BusinessExpense[]>([]);
+  const [approvedDocs, setApprovedDocs] = useState<DocumentSummary[]>([]);
   const [academyDash, setAcademyDash] = useState<any>(null);
   const [parties, setParties] = useState<Party[]>([]);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
@@ -97,13 +98,16 @@ export default function BillingPage() {
         qs.set("document_type", activeType);
       }
       if (search) qs.set("search", search);
-      const [docsData, expData, acadData, partiesData, invData] = await Promise.all([
+      const [docsData, expData, appDocsRes, acadData, partiesData, invData] = await Promise.all([
         activeType === "PAYMENT_ACKNOWLEDGEMENT" || activeType === "EXPENSE_BILLS"
           ? Promise.resolve([] as SalesDocument[])
           : api.get<SalesDocument[]>(`/billing${qs.toString() ? `?${qs.toString()}` : ""}`),
         activeType === "ALL" || activeType === "EXPENSE_BILLS"
           ? api.get<BusinessExpense[]>(`/expenses${search ? `?search=${encodeURIComponent(search)}` : ""}`).catch(() => [] as BusinessExpense[])
           : Promise.resolve([] as BusinessExpense[]),
+        activeType === "ALL" || activeType === "EXPENSE_BILLS" || activeType === "TAX_INVOICE"
+          ? api.get<DocumentListResponse>("/documents?status=APPROVED&page=1&page_size=50").catch(() => null)
+          : Promise.resolve(null),
         activeType === "ALL" || activeType === "PAYMENT_ACKNOWLEDGEMENT"
           ? api.get<any>("/integrations/academy/dashboard?mock_mode=false").catch(() => null)
           : Promise.resolve(null),
@@ -112,6 +116,7 @@ export default function BillingPage() {
       ]);
       setDocs(docsData);
       setExpenses(expData || []);
+      setApprovedDocs(appDocsRes?.items || []);
       setAcademyDash(acadData);
       setParties(partiesData);
       setInventory(invData);
@@ -391,15 +396,53 @@ export default function BillingPage() {
     0
   );
 
+  const linkedDocIds = new Set<string>();
+  const docRe = /\[DOC:([^\]]+)\]/;
+  docs.forEach((d) => {
+    const m = d.notes?.match(docRe);
+    if (m?.[1]) linkedDocIds.add(m[1]);
+  });
+  expenses.forEach((e) => {
+    const m = e.notes?.match(docRe);
+    if (m?.[1]) linkedDocIds.add(m[1]);
+  });
+  const legacyApprovedDocs = approvedDocs.filter((d) => {
+    if (linkedDocIds.has(d.id) || Number(d.grand_total || 0) <= 0) return false;
+    const isSales = d.document_type.toLowerCase() === "sales invoice";
+    if (activeType === "TAX_INVOICE" && !isSales) return false;
+    if (activeType === "EXPENSE_BILLS" && isSales) return false;
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      String(d.invoice_number || "").toLowerCase().includes(q) ||
+      String(d.supplier_name || "").toLowerCase().includes(q) ||
+      String(d.customer_name || "").toLowerCase().includes(q) ||
+      String(d.file_name || "").toLowerCase().includes(q)
+    );
+  });
+  const legacySalesTotal = legacyApprovedDocs
+    .filter((d) => d.document_type.toLowerCase() === "sales invoice")
+    .reduce((s, d) => s + Number(d.grand_total || 0), 0);
+  const legacyExpenseTotal = legacyApprovedDocs
+    .filter((d) => d.document_type.toLowerCase() !== "sales invoice")
+    .reduce((s, d) => s + Number(d.grand_total || 0), 0);
+  const legacySalesGst = legacyApprovedDocs
+    .filter((d) => d.document_type.toLowerCase() === "sales invoice")
+    .reduce((s, d) => s + Number(d.total_tax || 0), 0);
+
   const totalSales =
     docs
       .filter((d) => d.document_type === "TAX_INVOICE" || d.document_type === "BILL_OF_SUPPLY")
-      .reduce((s, d) => s + Number(d.grand_total), 0) + feeCollected;
-  const totalExpenses = expenses.reduce((s, e) => s + Number(e.total_amount || 0), 0);
+      .reduce((s, d) => s + Number(d.grand_total), 0) +
+    legacySalesTotal +
+    feeCollected;
+  const totalExpenses = expenses.reduce((s, e) => s + Number(e.total_amount || 0), 0) + legacyExpenseTotal;
   const totalGstCollected =
     docs
       .filter((d) => d.document_type === "TAX_INVOICE")
-      .reduce((s, d) => s + Number(d.total_tax), 0) + feeGst;
+      .reduce((s, d) => s + Number(d.total_tax), 0) +
+    legacySalesGst +
+    feeGst;
   const totalUnpaid =
     docs
       .filter((d) => (d.document_type === "TAX_INVOICE" || d.document_type === "BILL_OF_SUPPLY") && d.payment_status !== "PAID")
@@ -517,7 +560,7 @@ export default function BillingPage() {
                     Loading billing documents...
                   </td>
                 </tr>
-              ) : docs.length === 0 && expenses.length === 0 && feeReceipts.length === 0 ? (
+              ) : docs.length === 0 && expenses.length === 0 && legacyApprovedDocs.length === 0 && feeReceipts.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-14 text-center text-slate-400">
                     <Receipt className="h-8 w-8 mx-auto text-slate-300 mb-2" />
@@ -527,6 +570,60 @@ export default function BillingPage() {
                 </tr>
               ) : (
                 <>
+                  {legacyApprovedDocs.map((d) => {
+                    const isSales = d.document_type.toLowerCase() === "sales invoice";
+                    return (
+                      <tr key={`legacy-${d.id}`} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-3.5 px-4">
+                          <p className="font-bold text-navy-900">{d.invoice_number || d.file_name}</p>
+                          <span
+                            className={`inline-block mt-0.5 px-2 py-0.5 rounded border text-[10px] font-bold ${
+                              isSales
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : "bg-indigo-50 text-indigo-700 border-indigo-200"
+                            }`}
+                          >
+                            {isSales ? "SALES · APPROVED BILL" : "EXPENSE · APPROVED BILL"}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <p className="font-semibold text-slate-900">
+                            {(isSales ? d.customer_name : d.supplier_name) || d.supplier_name || d.file_name}
+                          </p>
+                          <p className="text-[11px] text-slate-500">{d.file_name}</p>
+                        </td>
+                        <td className="py-3.5 px-4 text-slate-600">{d.invoice_date || d.created_at.slice(0, 10)}</td>
+                        <td className="py-3.5 px-4">
+                          <span className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">
+                            {Number(d.total_tax || 0) > 0 ? "GST Included" : "Non-GST"}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 text-right font-mono font-bold text-navy-900">
+                          {formatCurrency(d.grand_total || 0)}
+                          <span className="block text-[10px] text-slate-400 font-normal">
+                            GST: {formatCurrency(d.total_tax || 0)}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 text-center">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              isSales ? "bg-emerald-100 text-emerald-800" : "bg-indigo-100 text-indigo-800"
+                            }`}
+                          >
+                            APPROVED
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 text-right">
+                          <a
+                            href={`/documents/view?id=${d.id}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-100 text-slate-700 hover:text-blue-700 text-[11px] font-semibold transition-colors"
+                          >
+                            View
+                          </a>
+                        </td>
+                      </tr>
+                    );
+                  })}
                   {expenses.map((exp) => (
                     <tr key={`exp-${exp.id}`} className="hover:bg-slate-50/80 transition-colors">
                       <td className="py-3.5 px-4">

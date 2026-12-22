@@ -211,7 +211,10 @@ def get_documents(
             updated_at=doc.updated_at,
             error_message=doc.error_message,
             supplier_name=inv.supplier_name_raw if inv else None,
+            customer_name=inv.customer_name_raw if inv else None,
             invoice_number=inv.invoice_number if inv else None,
+            invoice_date=inv.invoice_date if inv else None,
+            total_tax=float(inv.total_tax) if inv else None,
             grand_total=float(inv.grand_total) if inv else None
         )
         out_items.append(doc_out)

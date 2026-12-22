@@ -159,6 +159,7 @@ export default function ReportsPage() {
               <XAxis dataKey="month" tick={{ fontSize: 11, fill: "#64748b" }} axisLine={false} tickLine={false} />
               <YAxis tick={{ fontSize: 11, fill: "#64748b" }} axisLine={false} tickLine={false} />
               <Tooltip
+                cursor={{ fill: "rgba(59, 130, 246, 0.08)" }}
                 formatter={(val: any) => formatCurrency(val)}
                 contentStyle={{ backgroundColor: "#102A43", borderColor: "#334E68", borderRadius: "8px", color: "#fff", fontSize: "12px" }}
               />

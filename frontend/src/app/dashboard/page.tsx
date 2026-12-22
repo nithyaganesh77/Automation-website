@@ -141,33 +141,84 @@ export default function DashboardPage() {
   const feeCollected = Number(academyDash?.total_collected || 0);
   const feePending = Number(academyDash?.total_outstanding || 0);
 
-  // Sales Bills (TAX_INVOICE / BILL_OF_SUPPLY — includes approved Sales Invoices)
+  // Track documents already mirrored into SalesDocument / BusinessExpense via [DOC:<id>]
+  const linkedDocIds = useMemo(() => {
+    const ids = new Set<string>();
+    const re = /\[DOC:([^\]]+)\]/;
+    salesDocs.forEach((d) => {
+      const m = d.notes?.match(re);
+      if (m?.[1]) ids.add(m[1]);
+    });
+    expenses.forEach((e) => {
+      const m = e.notes?.match(re);
+      if (m?.[1]) ids.add(m[1]);
+    });
+    return ids;
+  }, [salesDocs, expenses]);
+
+  // Legacy already-approved uploaded invoices (approved before Sales/Expense routing existed)
+  const legacyApprovedSales = useMemo(
+    () =>
+      recentDocs.filter(
+        (d) =>
+          d.status === "APPROVED" &&
+          !linkedDocIds.has(d.id) &&
+          Number(d.grand_total || 0) > 0 &&
+          d.document_type.toLowerCase() === "sales invoice"
+      ),
+    [recentDocs, linkedDocIds]
+  );
+  const legacyApprovedExpenses = useMemo(
+    () =>
+      recentDocs.filter(
+        (d) =>
+          d.status === "APPROVED" &&
+          !linkedDocIds.has(d.id) &&
+          Number(d.grand_total || 0) > 0 &&
+          d.document_type.toLowerCase() !== "sales invoice"
+      ),
+    [recentDocs, linkedDocIds]
+  );
+
+  // Sales Bills (TAX_INVOICE / BILL_OF_SUPPLY + legacy approved Sales Invoices)
   const salesBills = useMemo(
     () => salesDocs.filter((d) => d.document_type === "TAX_INVOICE" || d.document_type === "BILL_OF_SUPPLY"),
     [salesDocs]
   );
+  const salesBillCount = salesBills.length + legacyApprovedSales.length;
   const salesTotalBilled = useMemo(
-    () => salesBills.reduce((s, d) => s + Number(d.grand_total || 0), 0),
-    [salesBills]
+    () =>
+      salesBills.reduce((s, d) => s + Number(d.grand_total || 0), 0) +
+      legacyApprovedSales.reduce((s, d) => s + Number(d.grand_total || 0), 0),
+    [salesBills, legacyApprovedSales]
   );
   const salesAmountPaid = useMemo(
-    () => salesBills.reduce((s, d) => s + Number(d.amount_paid || 0), 0),
-    [salesBills]
+    () =>
+      salesBills.reduce((s, d) => s + Number(d.amount_paid || 0), 0) +
+      legacyApprovedSales.reduce((s, d) => s + Number(d.grand_total || 0), 0),
+    [salesBills, legacyApprovedSales]
   );
   const salesPending = Math.max(0, salesTotalBilled - salesAmountPaid);
   const salesGst = useMemo(
-    () => salesBills.reduce((s, d) => s + Number(d.total_tax || 0), 0),
-    [salesBills]
+    () =>
+      salesBills.reduce((s, d) => s + Number(d.total_tax || 0), 0) +
+      legacyApprovedSales.reduce((s, d) => s + Number(d.total_tax || 0), 0),
+    [salesBills, legacyApprovedSales]
   );
 
-  // Expense Bills (includes approved Expense Bills + manual expenses)
+  // Expense Bills (BusinessExpense + legacy approved Expense/Purchase Invoices)
+  const expenseBillCount = expenses.length + legacyApprovedExpenses.length;
   const totalExpenses = useMemo(
-    () => expenses.reduce((s, e) => s + Number(e.total_amount || 0), 0),
-    [expenses]
+    () =>
+      expenses.reduce((s, e) => s + Number(e.total_amount || 0), 0) +
+      legacyApprovedExpenses.reduce((s, d) => s + Number(d.grand_total || 0), 0),
+    [expenses, legacyApprovedExpenses]
   );
   const expenseGst = useMemo(
-    () => expenses.reduce((s, e) => s + Number(e.gst_amount || 0), 0),
-    [expenses]
+    () =>
+      expenses.reduce((s, e) => s + Number(e.gst_amount || 0), 0) +
+      legacyApprovedExpenses.reduce((s, d) => s + Number(d.total_tax || 0), 0),
+    [expenses, legacyApprovedExpenses]
   );
 
   // Uploaded documents awaiting review / approved
@@ -190,7 +241,11 @@ export default function DashboardPage() {
       ? Math.min(100, (combinedCollected / (salesTotalBilled + feeCollected + feePending)) * 100)
       : 0;
 
-  const totalRecordCount = totalDocsCount + salesDocs.length + expenses.length + feeReceipts.length;
+  const totalRecordCount =
+    totalDocsCount +
+    salesDocs.filter((d) => !(d.notes && d.notes.includes("[DOC:"))).length +
+    expenses.filter((e) => !(e.notes && e.notes.includes("[DOC:"))).length +
+    feeReceipts.length;
 
   // Pie / Donut Dataset (zero-value safe — no ₹1.00 dummy!)
   const { pieData, pieHasRealData } = useMemo(() => {
@@ -260,8 +315,14 @@ export default function DashboardPage() {
       salesBills.forEach((s) => {
         ensure(s.document_date || s.created_at).sales += Number(s.grand_total || 0);
       });
+      legacyApprovedSales.forEach((d) => {
+        ensure(d.invoice_date || d.created_at).sales += Number(d.grand_total || 0);
+      });
       expenses.forEach((e) => {
         ensure(e.expense_date || e.created_at).expenses += Number(e.total_amount || 0);
+      });
+      legacyApprovedExpenses.forEach((d) => {
+        ensure(d.invoice_date || d.created_at).expenses += Number(d.grand_total || 0);
       });
       feeReceipts.forEach((r) => {
         ensure(r.payment_date || r.payment_detection_timestamp || r.created_at).sales += Number(r.payment_amount || 0);
@@ -280,6 +341,16 @@ export default function DashboardPage() {
         pending: Math.max(0, Number(d.grand_total || 0) - Number(d.amount_paid || 0)),
       });
     });
+    legacyApprovedSales.forEach((d) => {
+      const name = d.customer_name || d.supplier_name || d.file_name;
+      rows.push({
+        label: name.slice(0, 14),
+        fullName: `${name} (${d.invoice_number || "Approved Sales"})`,
+        sales: Number(d.grand_total || 0),
+        expenses: 0,
+        pending: 0,
+      });
+    });
     expenses.forEach((e) => {
       const name = e.vendor_name || e.title;
       rows.push({
@@ -287,6 +358,16 @@ export default function DashboardPage() {
         fullName: `${name} (${e.reference_no || "Expense"})`,
         sales: 0,
         expenses: Number(e.total_amount || 0),
+        pending: 0,
+      });
+    });
+    legacyApprovedExpenses.forEach((d) => {
+      const name = d.supplier_name || d.file_name;
+      rows.push({
+        label: name.slice(0, 14),
+        fullName: `${name} (${d.invoice_number || "Approved Expense"})`,
+        sales: 0,
+        expenses: Number(d.grand_total || 0),
         pending: 0,
       });
     });
@@ -316,7 +397,7 @@ export default function DashboardPage() {
       });
     }
     return rows.slice(0, 10);
-  }, [barMode, salesBills, expenses, feeReceipts, recentDocs, feeAccounts]);
+  }, [barMode, salesBills, expenses, legacyApprovedSales, legacyApprovedExpenses, feeReceipts, recentDocs, feeAccounts]);
 
   // Trajectory Area Chart Dataset
   const timelineData = useMemo(() => {
@@ -331,6 +412,16 @@ export default function DashboardPage() {
         label: `Sales: ${d.party_name} (${d.document_number})`,
       });
     });
+    legacyApprovedSales.forEach((d) => {
+      const ts = Date.parse(d.invoice_date || d.created_at) || Date.now();
+      events.push({
+        ts,
+        dateLabel: new Date(ts).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }),
+        income: Number(d.grand_total || 0),
+        expense: 0,
+        label: `Sales: ${d.customer_name || d.supplier_name || d.file_name} (${d.invoice_number || "Bill"})`,
+      });
+    });
     expenses.forEach((e) => {
       const ts = Date.parse(e.expense_date || e.created_at) || Date.now();
       events.push({
@@ -339,6 +430,16 @@ export default function DashboardPage() {
         income: 0,
         expense: Number(e.total_amount || 0),
         label: `Expense: ${e.vendor_name || e.title}`,
+      });
+    });
+    legacyApprovedExpenses.forEach((d) => {
+      const ts = Date.parse(d.invoice_date || d.created_at) || Date.now();
+      events.push({
+        ts,
+        dateLabel: new Date(ts).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }),
+        income: 0,
+        expense: Number(d.grand_total || 0),
+        label: `Expense: ${d.supplier_name || d.file_name} (${d.invoice_number || "Bill"})`,
       });
     });
     feeReceipts.forEach((r) => {
@@ -366,7 +467,7 @@ export default function DashboardPage() {
         label: ev.label,
       };
     });
-  }, [salesBills, expenses, feeReceipts]);
+  }, [salesBills, expenses, legacyApprovedSales, legacyApprovedExpenses, feeReceipts]);
 
   // Unified Bottom Activity Table
   const unifiedRows = useMemo<UnifiedActivityRow[]>(() => {
@@ -569,7 +670,7 @@ export default function DashboardPage() {
               {formatCurrency(totalExpenses, "INR")}
             </p>
             <span className="text-[11px] text-indigo-600 mt-1 block">
-              {expenses.length} bill(s) · GST ITC {formatCurrency(expenseGst, "INR")}
+              {expenseBillCount} bill(s) · GST ITC {formatCurrency(expenseGst, "INR")}
             </span>
           </div>
           <div className="p-2.5 rounded-xl bg-indigo-50 text-indigo-600">
@@ -781,6 +882,7 @@ export default function DashboardPage() {
                     width={58}
                   />
                   <Tooltip
+                    cursor={{ fill: "rgba(59, 130, 246, 0.08)" }}
                     formatter={(val: any, name: any) => [formatCurrency(Number(val), "INR"), name]}
                     labelFormatter={(_, payload) => payload?.[0]?.payload?.fullName || ""}
                     contentStyle={{
@@ -844,6 +946,7 @@ export default function DashboardPage() {
                     width={58}
                   />
                   <Tooltip
+                    cursor={{ fill: "rgba(59, 130, 246, 0.08)" }}
                     formatter={(val: any, name: any) => [formatCurrency(Number(val), "INR"), name]}
                     labelFormatter={(_, payload) => payload?.[0]?.payload?.label || ""}
                     contentStyle={{
@@ -901,7 +1004,7 @@ export default function DashboardPage() {
           >
             <div>
               <span className="font-bold text-emerald-900 block">Sales Bills (Revenue)</span>
-              <span className="text-[11px] text-emerald-700">{salesBills.length} bill(s) · GST {formatCurrency(salesGst, "INR")}</span>
+              <span className="text-[11px] text-emerald-700">{salesBillCount} bill(s) · GST {formatCurrency(salesGst, "INR")}</span>
             </div>
             <span className="font-mono font-bold text-emerald-800">{formatCurrency(salesTotalBilled, "INR")}</span>
           </Link>
@@ -912,7 +1015,7 @@ export default function DashboardPage() {
           >
             <div>
               <span className="font-bold text-indigo-900 block">Expense Bills (Purchases)</span>
-              <span className="text-[11px] text-indigo-700">{expenses.length} bill(s) · ITC {formatCurrency(expenseGst, "INR")}</span>
+              <span className="text-[11px] text-indigo-700">{expenseBillCount} bill(s) · ITC {formatCurrency(expenseGst, "INR")}</span>
             </div>
             <span className="font-mono font-bold text-indigo-800">{formatCurrency(totalExpenses, "INR")}</span>
           </Link>

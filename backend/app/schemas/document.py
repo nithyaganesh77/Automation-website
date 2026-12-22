@@ -80,7 +80,10 @@ class DocumentOut(BaseModel):
     updated_at: datetime
     error_message: Optional[str] = None
     supplier_name: Optional[str] = None
+    customer_name: Optional[str] = None
     invoice_number: Optional[str] = None
+    invoice_date: Optional[str] = None
+    total_tax: Optional[float] = None
     grand_total: Optional[float] = None
 
     class Config:
