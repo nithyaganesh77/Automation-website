@@ -70,6 +70,7 @@ export function DocumentDetailView({ initialId }: DocumentDetailViewProps) {
   const [reviewComment, setReviewComment] = useState("");
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
   const [selectedPage, setSelectedPage] = useState(1);
+  const [showLayoutPanel, setShowLayoutPanel] = useState(true);
   const [editMode, setEditMode] = useState(false);
   const [editLinesMode, setEditLinesMode] = useState(false);
   const [editTaxMode, setEditTaxMode] = useState(false);
@@ -435,7 +436,17 @@ export function DocumentDetailView({ initialId }: DocumentDetailViewProps) {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {!showLayoutPanel && (
+            <button
+              onClick={() => setShowLayoutPanel(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-700 hover:bg-blue-100 shadow-sm"
+              title="Reopen Document Text & Layout panel"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              Show Text &amp; Layout
+            </button>
+          )}
           <button
             onClick={handleReprocess}
             disabled={reprocessing}
@@ -520,51 +531,81 @@ export function DocumentDetailView({ initialId }: DocumentDetailViewProps) {
               </Link>
             </>
           )}
+          <button
+            onClick={() => {
+              if (typeof window !== "undefined" && window.history.length > 1) {
+                router.back();
+              } else {
+                router.push("/documents");
+              }
+            }}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 shadow-sm"
+            title="Close document view"
+          >
+            <X className="h-3.5 w-3.5" />
+            Close
+          </button>
         </div>
       </div>
 
       {/* Main Two-Column View */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Column: Original Document / OCR Viewer (5 Columns) */}
-        <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200/80 shadow-sm p-4 flex flex-col h-[750px]">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-100 text-xs">
-            <span className="font-bold text-slate-800 flex items-center gap-1.5">
-              <FileText className="h-4 w-4 text-blue-600" />
-              Document Text &amp; Layout
-            </span>
-            {/* Page Selector */}
-            {doc.pages && doc.pages.length > 1 && (
-              <div className="flex items-center gap-1">
-                {doc.pages.map((p) => (
-                  <button
-                    key={p.page_number}
-                    onClick={() => setSelectedPage(p.page_number)}
-                    className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
-                      selectedPage === p.page_number
-                        ? "bg-blue-600 text-white"
-                        : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                    }`}
-                  >
-                    P{p.page_number}
-                  </button>
-                ))}
+        {showLayoutPanel && (
+          <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200/80 shadow-sm p-4 flex flex-col h-[750px]">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 text-xs">
+              <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                <FileText className="h-4 w-4 text-blue-600" />
+                Document Text &amp; Layout
+              </span>
+              <div className="flex items-center gap-2">
+                {/* Page Selector */}
+                {doc.pages && doc.pages.length > 1 && (
+                  <div className="flex items-center gap-1">
+                    {doc.pages.map((p) => (
+                      <button
+                        key={p.page_number}
+                        onClick={() => setSelectedPage(p.page_number)}
+                        className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                          selectedPage === p.page_number
+                            ? "bg-blue-600 text-white"
+                            : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                        }`}
+                      >
+                        P{p.page_number}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <button
+                  onClick={() => setShowLayoutPanel(false)}
+                  className="p-1 rounded-md border border-slate-200 text-slate-500 hover:text-slate-800 hover:bg-slate-100"
+                  title="Close Text & Layout panel"
+                  aria-label="Close Text & Layout panel"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
-            )}
-          </div>
+            </div>
 
-          {/* OCR Content Box */}
-          <div className="flex-1 overflow-y-auto mt-3 p-4 rounded-lg bg-slate-900 text-slate-200 font-mono text-xs leading-relaxed whitespace-pre-wrap select-text">
-            {currentPageText}
-          </div>
+            {/* OCR Content Box */}
+            <div className="flex-1 overflow-y-auto mt-3 p-4 rounded-lg bg-slate-900 text-slate-200 font-mono text-xs leading-relaxed whitespace-pre-wrap select-text">
+              {currentPageText}
+            </div>
 
-          <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
-            <span>OCR Engine: {doc.pages?.[0]?.ocr_engine || "PyMuPDF"}</span>
-            <span>Total Pages: {doc.pages?.length || 1}</span>
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
+              <span>OCR Engine: {doc.pages?.[0]?.ocr_engine || "PyMuPDF"}</span>
+              <span>Total Pages: {doc.pages?.length || 1}</span>
+            </div>
           </div>
-        </div>
+        )}
 
-        {/* Right Column: Tabbed Data & Intelligence Suite (7 Columns) */}
-        <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200/80 shadow-sm flex flex-col h-[750px] overflow-hidden">
+        {/* Right Column: Tabbed Data & Intelligence Suite (7 or 12 Columns) */}
+        <div
+          className={`${
+            showLayoutPanel ? "lg:col-span-7" : "lg:col-span-12"
+          } bg-white rounded-xl border border-slate-200/80 shadow-sm flex flex-col h-[750px] overflow-hidden`}
+        >
           {/* Navigation Tabs Header */}
           <div className="flex border-b border-slate-200 bg-slate-50/70 px-4 pt-2 overflow-x-auto text-xs shrink-0">
             <button
