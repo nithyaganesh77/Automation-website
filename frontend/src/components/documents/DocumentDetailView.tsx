@@ -449,21 +449,34 @@ export function DocumentDetailView({ initialId }: DocumentDetailViewProps) {
           )}
           <button
             onClick={handleReprocess}
-            disabled={reprocessing}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 shadow-sm disabled:opacity-50"
-            title="Re-run OCR & AI extraction"
+            disabled={reprocessing || !doc.file_path || doc.file_path.startsWith("purged:")}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 shadow-sm disabled:opacity-50 hidden sm:flex"
+            title={
+              !doc.file_path || doc.file_path.startsWith("purged:")
+                ? "Raw PDF deleted after extraction to save storage"
+                : "Re-run OCR & AI extraction"
+            }
           >
             <RotateCcw className={`h-3.5 w-3.5 ${reprocessing ? "animate-spin" : ""}`} />
             {reprocessing ? "Reprocessing..." : "Reprocess"}
           </button>
-          <button
-            onClick={handleDownloadOriginal}
-            disabled={downloading}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 shadow-sm disabled:opacity-50"
-          >
-            <Download className="h-3.5 w-3.5" />
-            {downloading ? "Downloading..." : "Download Original"}
-          </button>
+          {!doc.file_path || doc.file_path.startsWith("purged:") ? (
+            <span
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-[11px] font-semibold text-emerald-700"
+              title="Raw PDF was automatically deleted after extraction to keep hosting storage at $0. All extracted text, fields, line items, and totals are saved."
+            >
+              Raw PDF cleaned (data saved)
+            </span>
+          ) : (
+            <button
+              onClick={handleDownloadOriginal}
+              disabled={downloading}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 shadow-sm disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {downloading ? "Downloading..." : "Download Original"}
+            </button>
+          )}
           {doc.status === "NEEDS_REVIEW" && (
             <>
               <button

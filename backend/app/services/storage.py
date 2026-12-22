@@ -221,3 +221,25 @@ class StorageService:
                 logger.warning(f"Failed to sync to MinIO: {e}")
 
         return destination_path, file_hash, total_size, sanitized_display
+
+    @staticmethod
+    def remove_local_file_safely(file_path: str) -> bool:
+        """
+        Safely deletes a raw uploaded file contained strictly inside UPLOAD_DIR.
+        Returns True if a file was removed, False otherwise.
+        """
+        if not file_path or file_path.startswith("purged:"):
+            return False
+        allowed_dir = os.path.abspath(settings.UPLOAD_DIR)
+        real_path = os.path.abspath(file_path)
+        if not real_path.startswith(allowed_dir):
+            logger.warning(f"Skipping raw upload cleanup outside UPLOAD_DIR: {file_path}")
+            return False
+        if not os.path.exists(real_path):
+            return False
+        try:
+            os.remove(real_path)
+            return True
+        except Exception as e:
+            logger.warning(f"Failed to delete raw uploaded file {real_path}: {e}")
+            return False

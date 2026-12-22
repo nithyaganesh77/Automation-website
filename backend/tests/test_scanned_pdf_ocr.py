@@ -253,3 +253,72 @@ def test_parse_json_object_and_round_off_math_validation():
     assert status == "PASSED"
     assert errors == []
     assert warnings == []
+
+
+def test_raw_pdf_auto_deleted_after_successful_extraction(client, test_org_and_admin, db_session, tmp_path, monkeypatch):
+    import os
+    from app.api.v1.documents import PURGED_FILE_SENTINEL, _purge_raw_upload_if_enabled
+    from app.api.deps import AuthenticatedContext
+
+    org = test_org_and_admin["org"]
+    user = test_org_and_admin["user"]
+    hdr = {"Authorization": f"Bearer {test_org_and_admin['token']}"}
+
+    upload_dir = tmp_path / "uploads"
+    org_dir = upload_dir / org.id
+    org_dir.mkdir(parents=True)
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(upload_dir))
+    monkeypatch.setattr(settings, "DELETE_RAW_UPLOAD_AFTER_EXTRACTION", True)
+
+    ctx = AuthenticatedContext(user=user, organization_id=org.id, role="Admin")
+
+    # 1. Failed extraction keeps raw file on disk for retry
+    failed_file = org_dir / "failed.pdf"
+    failed_file.write_bytes(b"%PDF-1.4 failed")
+    failed_doc = Document(
+        organization_id=org.id,
+        user_id=user.id,
+        file_name="failed.pdf",
+        file_path=str(failed_file),
+        file_size=15,
+        mime_type="application/pdf",
+        file_hash_sha256="c" * 64,
+        status="FAILED",
+    )
+    db_session.add(failed_doc)
+    db_session.commit()
+    _purge_raw_upload_if_enabled(db_session, failed_doc, ctx)
+    assert os.path.exists(failed_file)
+    assert failed_doc.file_path == str(failed_file)
+
+    # 2. Successful extraction deletes raw file and marks purged sentinel
+    ok_file = org_dir / "ok.pdf"
+    ok_file.write_bytes(b"%PDF-1.4 extracted")
+    ok_doc = Document(
+        organization_id=org.id,
+        user_id=user.id,
+        file_name="ok.pdf",
+        file_path=str(ok_file),
+        file_size=18,
+        mime_type="application/pdf",
+        file_hash_sha256="d" * 64,
+        status="NEEDS_REVIEW",
+    )
+    db_session.add(ok_doc)
+    db_session.commit()
+    _purge_raw_upload_if_enabled(db_session, ok_doc, ctx)
+    db_session.refresh(ok_doc)
+    assert not os.path.exists(ok_file)
+    assert ok_doc.file_path == PURGED_FILE_SENTINEL
+
+    dl = client.get(f"/api/v1/documents/{ok_doc.id}/download", headers=hdr)
+    assert dl.status_code == 404
+    assert "automatically deleted" in dl.json()["detail"].lower()
+
+    rp = client.post(f"/api/v1/documents/{ok_doc.id}/reprocess", headers=hdr)
+    assert rp.status_code == 404
+    assert "automatically deleted" in rp.json()["detail"].lower()
+
+    # 3. Deleting the document metadata succeeds cleanly even after raw file was purged
+    del_res = client.delete(f"/api/v1/documents/{ok_doc.id}", headers=hdr)
+    assert del_res.status_code == 200

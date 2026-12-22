@@ -21,6 +21,38 @@ from app.core.config import settings
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
 
+PURGED_FILE_SENTINEL = "purged:after_extraction"
+
+
+def _purge_raw_upload_if_enabled(db: Session, doc: Document, auth_ctx: AuthenticatedContext) -> None:
+    """
+    When DELETE_RAW_UPLOAD_AFTER_EXTRACTION is enabled and extraction succeeded,
+    removes the raw PDF/image from server disk to keep hosting storage at $0
+    while keeping all extracted text, fields, line items, and bills in PostgreSQL.
+    """
+    if not settings.DELETE_RAW_UPLOAD_AFTER_EXTRACTION:
+        return
+    if doc.status not in {"APPROVED", "COMPLETED", "NEEDS_REVIEW"}:
+        return
+    if not doc.file_path or doc.file_path.startswith("purged:"):
+        return
+    if StorageService.remove_local_file_safely(doc.file_path):
+        doc.file_path = PURGED_FILE_SENTINEL
+        db.commit()
+        AuditService.log_event(
+            db=db,
+            organization_id=auth_ctx.organization_id,
+            user_id=auth_ctx.user.id,
+            action="RAW_UPLOAD_PURGED",
+            entity_type="DOCUMENT",
+            entity_id=doc.id,
+            details={
+                "file_name": doc.file_name,
+                "bytes_freed": doc.file_size,
+                "sha256_preserved": doc.file_hash_sha256,
+            },
+        )
+
 
 @router.post("/upload", response_model=DocumentDetailOut)
 @limiter.limit("30/minute", key_func=get_user_or_ip)
@@ -103,6 +135,8 @@ async def upload_document(
         db.commit()
 
     db.refresh(doc)
+    _purge_raw_upload_if_enabled(db, doc, auth_ctx)
+    db.refresh(doc)
     return doc
 
 
@@ -157,6 +191,8 @@ async def bulk_upload_documents(
             doc.error_message = str(e)
             db.commit()
             
+        db.refresh(doc)
+        _purge_raw_upload_if_enabled(db, doc, auth_ctx)
         db.refresh(doc)
         results.append(doc)
 
@@ -264,8 +300,8 @@ def delete_document(
     file_name = doc.file_name
     file_path = doc.file_path
 
-    # Clean up physical file
-    if os.path.exists(file_path):
+    # Clean up physical file (skip if already purged after extraction)
+    if file_path and not file_path.startswith("purged:") and os.path.exists(file_path):
         try:
             os.remove(file_path)
         except Exception:
@@ -300,6 +336,12 @@ def reprocess_document(
 
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
+
+    if doc.file_path and doc.file_path.startswith("purged:"):
+        raise HTTPException(
+            status_code=404,
+            detail="Raw PDF was automatically deleted after extraction to keep hosting storage free. Re-upload the PDF if you need to reprocess it.",
+        )
 
     if not doc.file_path or not os.path.exists(doc.file_path):
         raise HTTPException(
@@ -348,6 +390,8 @@ def reprocess_document(
         doc.error_message = str(e)
         db.commit()
 
+    db.refresh(doc)
+    _purge_raw_upload_if_enabled(db, doc, auth_ctx)
     db.refresh(doc)
     return doc
 
@@ -420,7 +464,16 @@ def download_document(
         Document.organization_id == auth_ctx.organization_id
     ).first()
 
-    if not doc or not os.path.exists(doc.file_path):
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+
+    if doc.file_path and doc.file_path.startswith("purged:"):
+        raise HTTPException(
+            status_code=404,
+            detail="Raw PDF was automatically deleted after extraction to keep hosting storage free. All extracted text, fields, line items, and totals remain saved.",
+        )
+
+    if not doc.file_path or not os.path.exists(doc.file_path):
         raise HTTPException(status_code=404, detail="Document file not found on disk")
 
     # Enforce strict path containment to prevent local file inclusion (LFI)

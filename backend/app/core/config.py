@@ -110,6 +110,10 @@ class Settings(BaseSettings):
     # Storage: MinIO (Local S3-compatible) & Local Storage
     STORAGE_TYPE: str = Field(default="local", validation_alias="STORAGE_TYPE")  # local or minio
     UPLOAD_DIR: str = Field(default="storage/uploads", validation_alias="UPLOAD_DIR")
+    DELETE_RAW_UPLOAD_AFTER_EXTRACTION: bool = Field(
+        default=True,
+        validation_alias="DELETE_RAW_UPLOAD_AFTER_EXTRACTION",
+    )
     MINIO_ENDPOINT: str = Field(default="localhost:9000", validation_alias="MINIO_ENDPOINT")
     MINIO_ACCESS_KEY: str = Field(default="minioadmin", validation_alias="MINIO_ACCESS_KEY")
     MINIO_SECRET_KEY: str = Field(default="minioadmin", validation_alias="MINIO_SECRET_KEY")
