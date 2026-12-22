@@ -4,7 +4,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 from app.database.session import get_db
-from app.models.all_models import Invoice, InvoiceLineItem, ValidationResult, ExtractedField
+from app.models.all_models import (
+    Document, Invoice, InvoiceLineItem, ValidationResult, ExtractedField,
+    SalesDocument, BusinessExpense, Supplier
+)
 from app.schemas.invoice import InvoiceOut, InvoiceUpdateRequest
 from app.schemas.validation import ValidationResultOut
 from app.api.deps import AuthenticatedContext, get_current_user_context
@@ -62,6 +65,7 @@ def update_invoice(
     if not inv:
         raise HTTPException(status_code=404, detail="Invoice not found")
 
+    old_grand_total = Decimal(str(inv.grand_total or 0))
     changes = {}
     for field, val in update_data.model_dump(exclude_unset=True).items():
         if field == "line_items":
@@ -70,6 +74,49 @@ def update_invoice(
             old_val = getattr(inv, field)
             setattr(inv, field, val)
             changes[field] = {"old": str(old_val), "new": str(val)}
+
+    # Keep ExtractedField values in sync for edited core invoice fields
+    field_map = {
+        "invoice_number": inv.invoice_number,
+        "invoice_date": inv.invoice_date,
+        "due_date": inv.due_date,
+        "supplier_name_raw": inv.supplier_name_raw,
+        "supplier_gstin_raw": inv.supplier_gstin_raw,
+        "supplier_address_raw": inv.supplier_address_raw,
+        "customer_name_raw": inv.customer_name_raw,
+        "customer_gstin_raw": inv.customer_gstin_raw,
+        "customer_address_raw": inv.customer_address_raw,
+        "currency": inv.currency,
+        "subtotal": inv.subtotal,
+        "taxable_amount": inv.taxable_amount,
+        "cgst": inv.cgst,
+        "sgst": inv.sgst,
+        "igst": inv.igst,
+        "total_tax": inv.total_tax,
+        "discount": inv.discount,
+        "other_charges": inv.other_charges,
+        "grand_total": inv.grand_total,
+    }
+    ext_key_map = {
+        "supplier_name_raw": "supplier_name",
+        "supplier_gstin_raw": "supplier_gstin",
+        "supplier_address_raw": "supplier_address",
+        "customer_name_raw": "customer_name",
+        "customer_gstin_raw": "customer_gstin",
+        "customer_address_raw": "customer_address",
+    }
+    for inv_key in changes.keys():
+        if inv_key in field_map:
+            ext_name = ext_key_map.get(inv_key, inv_key)
+            ef = db.query(ExtractedField).filter(
+                ExtractedField.document_id == inv.document_id,
+                ExtractedField.field_name == ext_name,
+            ).first()
+            if ef:
+                ef.field_value = str(field_map[inv_key]) if field_map[inv_key] is not None else None
+                ef.is_corrected = True
+                ef.corrected_by = auth_ctx.user.id
+                ef.confidence = 1.0
 
     # Update line items if provided
     if update_data.line_items is not None:
@@ -92,6 +139,33 @@ def update_invoice(
         changes["line_items_updated"] = True
 
     db.commit()
+    db.refresh(inv)
+
+    # Sync linked Sales/Expense mirrors and vendor spend delta for already-approved invoices
+    if inv.status == "APPROVED":
+        from app.api.v1.approvals import sync_sales_mirror, sync_expense_mirror
+        doc = db.query(Document).filter(Document.id == inv.document_id).first()
+        doc_marker = f"[DOC:{inv.document_id}]"
+        has_sales = db.query(SalesDocument).filter(
+            SalesDocument.organization_id == auth_ctx.organization_id,
+            SalesDocument.notes.ilike(f"%{doc_marker}%"),
+        ).first()
+        has_exp = db.query(BusinessExpense).filter(
+            BusinessExpense.organization_id == auth_ctx.organization_id,
+            BusinessExpense.notes.ilike(f"%{doc_marker}%"),
+        ).first()
+        if has_sales:
+            sync_sales_mirror(db, auth_ctx.organization_id, auth_ctx.user.id, doc, inv)
+        if has_exp:
+            sync_expense_mirror(db, auth_ctx.organization_id, auth_ctx.user.id, doc, inv)
+        if not has_sales and (not doc or (doc.document_type or "").lower() != "sales invoice"):
+            delta = Decimal(str(inv.grand_total or 0)) - old_grand_total
+            if delta != 0 and inv.supplier_id:
+                supplier = db.query(Supplier).filter(Supplier.id == inv.supplier_id).first()
+                if supplier:
+                    supplier.total_spend = max(Decimal("0.00"), Decimal(str(supplier.total_spend or 0)) + delta)
+        db.commit()
+        db.refresh(inv)
 
     # Re-run validation on updated values
     val_status, is_valid, errors, warnings, explanations = ValidationEngine.validate_invoice({

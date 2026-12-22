@@ -352,6 +352,63 @@ def reprocess_document(
     return doc
 
 
+from pydantic import BaseModel
+
+
+class ExtractedFieldPatch(BaseModel):
+    field_value: Optional[str] = None
+
+
+@router.patch("/{document_id}/fields/{field_id}")
+def update_extracted_field(
+    document_id: str,
+    field_id: str,
+    payload: ExtractedFieldPatch,
+    auth_ctx: AuthenticatedContext = Depends(get_current_user_context),
+    db: Session = Depends(get_db)
+):
+    doc = db.query(Document).filter(
+        Document.id == document_id,
+        Document.organization_id == auth_ctx.organization_id
+    ).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+
+    ef = db.query(ExtractedField).filter(
+        ExtractedField.id == field_id,
+        ExtractedField.document_id == doc.id
+    ).first()
+    if not ef:
+        raise HTTPException(status_code=404, detail="Extracted field not found")
+
+    old_val = ef.field_value
+    ef.field_value = payload.field_value
+    ef.is_corrected = True
+    ef.corrected_by = auth_ctx.user.id
+    ef.confidence = 1.0
+    db.commit()
+    db.refresh(ef)
+
+    AuditService.log_event(
+        db=db,
+        organization_id=auth_ctx.organization_id,
+        user_id=auth_ctx.user.id,
+        action="EXTRACTED_FIELD_EDITED",
+        entity_type="DOCUMENT",
+        entity_id=doc.id,
+        details={"field_name": ef.field_name, "old": old_val, "new": payload.field_value}
+    )
+    return {
+        "id": ef.id,
+        "field_name": ef.field_name,
+        "field_value": ef.field_value,
+        "confidence": ef.confidence,
+        "source_page": ef.source_page,
+        "evidence_text": ef.evidence_text,
+        "is_corrected": ef.is_corrected,
+    }
+
+
 @router.get("/{document_id}/download")
 def download_document(
     document_id: str,

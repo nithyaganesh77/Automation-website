@@ -17,6 +17,7 @@ import {
   TrendingUp,
   Receipt,
   ArrowUpRight,
+  ArrowRightLeft,
 } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { formatCurrency, formatDate } from "@/lib/utils";
@@ -35,12 +36,14 @@ const EXPENSE_CATEGORIES = [
 ];
 
 function getApprovedBillType(req: ApprovalRequest): "SALES" | "EXPENSE" | null {
-  const hist = req.history?.find((h) => h.action === "APPROVE" && h.field_changes?.bill_type);
-  if (hist?.field_changes?.bill_type === "SALES") return "SALES";
-  if (hist?.field_changes?.bill_type === "EXPENSE") return "EXPENSE";
   const dt = (req.document?.document_type || "").toLowerCase();
   if (dt === "sales invoice") return "SALES";
   if (dt === "expense bill") return "EXPENSE";
+  const hist = [...(req.history || [])]
+    .reverse()
+    .find((h) => (h.action === "RECLASSIFY" || h.action === "APPROVE") && h.field_changes?.bill_type);
+  if (hist?.field_changes?.bill_type === "SALES") return "SALES";
+  if (hist?.field_changes?.bill_type === "EXPENSE") return "EXPENSE";
   return null;
 }
 
@@ -51,7 +54,7 @@ export default function ApprovalsPage() {
 
   // Review Modal State
   const [selectedReq, setSelectedReq] = useState<ApprovalRequest | null>(null);
-  const [actionType, setActionType] = useState<"APPROVE" | "REJECT" | null>(null);
+  const [actionType, setActionType] = useState<"APPROVE" | "REJECT" | "RECLASSIFY" | null>(null);
   const [billType, setBillType] = useState<"SALES" | "EXPENSE" | "">("");
   const [expenseCategory, setExpenseCategory] = useState("VENDOR_BILL");
   const [salesPayStatus, setSalesPayStatus] = useState<"UNPAID" | "PAID">("UNPAID");
@@ -77,18 +80,23 @@ export default function ApprovalsPage() {
 
   const handleActionSubmit = async () => {
     if (!selectedReq || !actionType) return;
-    if (actionType === "APPROVE" && !billType) {
-      alert("Please choose whether this is a Sales Bill or an Expense Bill.");
+    if ((actionType === "APPROVE" || actionType === "RECLASSIFY") && !billType) {
+      alert("Please choose whether this is a Sales Bill or a Purchase / Expense Bill.");
       return;
     }
     setSubmitting(true);
     try {
-      const endpoint = actionType === "APPROVE" ? "approve" : "reject";
+      const endpoint =
+        actionType === "APPROVE"
+          ? "approve"
+          : actionType === "RECLASSIFY"
+          ? "reclassify"
+          : "reject";
       const payload: Record<string, any> = {
         action: actionType,
         comments: comment,
       };
-      if (actionType === "APPROVE") {
+      if (actionType === "APPROVE" || actionType === "RECLASSIFY") {
         payload.bill_type = billType;
         if (billType === "EXPENSE") {
           payload.expense_category = expenseCategory;
@@ -97,11 +105,14 @@ export default function ApprovalsPage() {
         }
       }
       await api.post(`/approvals/${selectedReq.id}/${endpoint}`, payload);
-      if (actionType === "APPROVE") {
+      if (actionType === "APPROVE" || actionType === "RECLASSIFY") {
         const destLabel = billType === "SALES" ? "Sales Bills" : "Expense Bills";
         const destHref = billType === "SALES" ? "/billing?tab=TAX_INVOICE" : "/billing?tab=EXPENSE_BILLS";
         setToast({
-          text: `Approved "${selectedReq.document?.file_name || "Document"}" and posted it to Billing → ${destLabel} and Dashboard.`,
+          text:
+            actionType === "RECLASSIFY"
+              ? `Moved "${selectedReq.document?.file_name || "Document"}" to Billing → ${destLabel} and updated Dashboard.`
+              : `Approved "${selectedReq.document?.file_name || "Document"}" and posted it to Billing → ${destLabel} and Dashboard.`,
           linkHref: destHref,
           linkLabel: `Open ${destLabel}`,
         });
@@ -294,6 +305,27 @@ export default function ApprovalsPage() {
                         >
                           <Eye className="h-4 w-4" />
                         </Link>
+                        {req.status === "APPROVED" && (
+                          <button
+                            onClick={() => {
+                              const current = getApprovedBillType(req);
+                              const target = current === "SALES" ? "EXPENSE" : "SALES";
+                              setSelectedReq(req);
+                              setActionType("RECLASSIFY");
+                              setBillType(target);
+                              setExpenseCategory("VENDOR_BILL");
+                              setSalesPayStatus("UNPAID");
+                              setComment(
+                                `Moved to ${target === "SALES" ? "Sales Bill" : "Purchase / Expense Bill"}.`
+                              );
+                            }}
+                            className="px-2.5 py-1 rounded-md bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-indigo-800 font-semibold flex items-center gap-1"
+                            title="Switch between Sales and Purchase / Expense"
+                          >
+                            <ArrowRightLeft className="h-3 w-3" />
+                            {getApprovedBillType(req) === "SALES" ? "To Purchase" : "To Sales"}
+                          </button>
+                        )}
                         {req.status === "PENDING" && (
                           <>
                             <button
@@ -338,7 +370,11 @@ export default function ApprovalsPage() {
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 text-left shadow-2xl border border-slate-200">
             <h2 className="text-base font-bold text-navy-900">
-              {actionType === "APPROVE" ? "Approve & Classify Bill" : "Reject Invoice"}
+              {actionType === "APPROVE"
+                ? "Approve & Classify Bill"
+                : actionType === "RECLASSIFY"
+                ? "Switch Document: Sales or Purchase / Expense"
+                : "Reject Invoice"}
             </h2>
             <p className="text-xs text-slate-500 mt-1">
               Document: <span className="font-semibold text-slate-800">{selectedReq.document?.file_name}</span>
@@ -349,10 +385,10 @@ export default function ApprovalsPage() {
               ) : null}
             </p>
 
-            {actionType === "APPROVE" && (
+            {(actionType === "APPROVE" || actionType === "RECLASSIFY") && (
               <div className="mt-4 space-y-3">
                 <p className="text-xs font-semibold text-slate-700">
-                  Is this a Sales Bill or an Expense Bill? <span className="text-rose-600">*</span>
+                  Classify this bill as Sales or Purchase / Expense: <span className="text-rose-600">*</span>
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <button
@@ -384,7 +420,7 @@ export default function ApprovalsPage() {
                   >
                     <div className="flex items-center gap-2">
                       <Receipt className={`h-4 w-4 ${billType === "EXPENSE" ? "text-indigo-600" : "text-slate-400"}`} />
-                      <span className="text-xs font-bold text-navy-900">Expense Bill</span>
+                      <span className="text-xs font-bold text-navy-900">Purchase / Expense Bill</span>
                     </div>
                     <p className="text-[11px] text-slate-500 mt-1 leading-snug">
                       Purchase / vendor bill. Posts to <strong>Billing → Expense Bills</strong>, Vendor Spend &amp; Reports.
@@ -468,19 +504,23 @@ export default function ApprovalsPage() {
                 disabled={
                   submitting ||
                   (actionType === "REJECT" && !comment.trim()) ||
-                  (actionType === "APPROVE" && !billType)
+                  ((actionType === "APPROVE" || actionType === "RECLASSIFY") && !billType)
                 }
                 onClick={handleActionSubmit}
                 className={`px-4 py-2 rounded-lg text-xs font-semibold text-white shadow-sm disabled:opacity-50 ${
-                  actionType === "APPROVE" ? "bg-emerald-600 hover:bg-emerald-500" : "bg-rose-600 hover:bg-rose-500"
+                  actionType === "REJECT" ? "bg-rose-600 hover:bg-rose-500" : "bg-emerald-600 hover:bg-emerald-500"
                 }`}
               >
                 {submitting
                   ? "Submitting..."
                   : actionType === "APPROVE"
                   ? billType
-                    ? `Confirm as ${billType === "SALES" ? "Sales Bill" : "Expense Bill"}`
-                    : "Select Sales or Expense Bill"
+                    ? `Confirm as ${billType === "SALES" ? "Sales Bill" : "Purchase / Expense Bill"}`
+                    : "Select Sales or Purchase / Expense"
+                  : actionType === "RECLASSIFY"
+                  ? billType
+                    ? `Move to ${billType === "SALES" ? "Sales Bill" : "Purchase / Expense Bill"}`
+                    : "Select Target Type"
                   : "Confirm Rejection"}
               </button>
             </div>

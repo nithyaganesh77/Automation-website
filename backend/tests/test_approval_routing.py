@@ -194,3 +194,107 @@ def test_approve_as_expense_routes_to_expenses_and_updates_supplier(client, test
     assert len(items) == 1
     assert float(items[0]["total_amount"]) == 6232.0
     assert items[0]["invoice_count"] == 1
+
+
+def test_reclassify_sales_purchase_and_edit_invoice_and_field_sync(client, test_org_and_admin, db_session):
+    from app.models.all_models import ExtractedField
+
+    org = test_org_and_admin["org"]
+    user = test_org_and_admin["user"]
+    hdr = {"Authorization": f"Bearer {test_org_and_admin['token']}"}
+
+    doc, inv, supplier, req = _create_pending_invoice_doc(
+        db_session, org.id, user.id, "INV-SWITCH-01", "Tomson Electronics", "Intellekt Genie", 6232.00, 950.66
+    )
+    ef = ExtractedField(
+        document_id=doc.id,
+        field_name="po_number",
+        field_value="047",
+        confidence=0.80,
+        source_page=1,
+    )
+    db_session.add(ef)
+    db_session.commit()
+
+    # 1. Approve initially as SALES
+    r1 = client.post(
+        f"/api/v1/approvals/{doc.id}/approve",
+        json={"bill_type": "SALES", "payment_status": "UNPAID"},
+        headers=hdr,
+    )
+    assert r1.status_code == 200
+    assert db_session.query(SalesDocument).filter(SalesDocument.notes.ilike(f"%[DOC:{doc.id}]%")).count() == 1
+    db_session.refresh(supplier)
+    assert float(supplier.total_spend) == 0.0
+
+    # 2. Switch APPROVED document SALES -> EXPENSE (Purchase)
+    r2 = client.post(
+        f"/api/v1/approvals/{doc.id}/reclassify",
+        json={"bill_type": "EXPENSE", "expense_category": "OFFICE_SUPPLIES"},
+        headers=hdr,
+    )
+    assert r2.status_code == 200, r2.text
+    assert r2.json()["document"]["document_type"] == "Expense Bill"
+    assert db_session.query(SalesDocument).filter(SalesDocument.notes.ilike(f"%[DOC:{doc.id}]%")).count() == 0
+    assert db_session.query(BusinessExpense).filter(BusinessExpense.notes.ilike(f"%[DOC:{doc.id}]%")).count() == 1
+    db_session.refresh(supplier)
+    assert float(supplier.total_spend) == 6232.0
+    assert supplier.invoice_count == 1
+
+    # 3. Edit invoice line items + grand_total and verify Expense mirror & supplier spend delta sync
+    edit_res = client.patch(
+        f"/api/v1/invoices/{inv.id}",
+        json={
+            "grand_total": 7000.00,
+            "line_items": [
+                {
+                    "line_number": 1,
+                    "description": "Updated Arduino Kit",
+                    "hsn_sac": "84733020",
+                    "quantity": 2,
+                    "unit": "NOS",
+                    "unit_price": 3000,
+                    "discount": 0,
+                    "tax_rate": 18,
+                    "tax_amount": 1000,
+                    "line_total": 7000,
+                }
+            ],
+        },
+        headers=hdr,
+    )
+    assert edit_res.status_code == 200, edit_res.text
+    assert edit_res.json()["line_items"][0]["description"] == "Updated Arduino Kit"
+    exp = db_session.query(BusinessExpense).filter(BusinessExpense.notes.ilike(f"%[DOC:{doc.id}]%")).first()
+    assert float(exp.total_amount) == 7000.0
+    db_session.refresh(supplier)
+    assert float(supplier.total_spend) == 7000.0
+
+    # 4. Edit arbitrary extracted field inline
+    ef_res = client.patch(
+        f"/api/v1/documents/{doc.id}/fields/{ef.id}",
+        json={"field_value": "LPO-047-VERIFIED"},
+        headers=hdr,
+    )
+    assert ef_res.status_code == 200, ef_res.text
+    assert ef_res.json()["field_value"] == "LPO-047-VERIFIED"
+    assert ef_res.json()["is_corrected"] is True
+    assert ef_res.json()["confidence"] == 1.0
+
+    # 5. Switch EXPENSE -> SALES and verify BusinessExpense deleted, SalesDocument recreated with updated total, vendor spend back to 0
+    r3 = client.post(
+        f"/api/v1/approvals/{doc.id}/reclassify",
+        json={"bill_type": "SALES", "payment_status": "PAID"},
+        headers=hdr,
+    )
+    assert r3.status_code == 200, r3.text
+    assert r3.json()["document"]["document_type"] == "Sales Invoice"
+    assert db_session.query(BusinessExpense).filter(BusinessExpense.notes.ilike(f"%[DOC:{doc.id}]%")).count() == 0
+    sd = db_session.query(SalesDocument).filter(SalesDocument.notes.ilike(f"%[DOC:{doc.id}]%")).first()
+    assert sd is not None
+    assert float(sd.grand_total) == 7000.0
+    assert sd.payment_status == "PAID"
+    db_session.refresh(supplier)
+    assert float(supplier.total_spend) == 0.0
+    assert supplier.invoice_count == 0
+
