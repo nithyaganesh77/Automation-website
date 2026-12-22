@@ -291,6 +291,22 @@ export default function SuperAdminControlCenterPage() {
     }
   };
 
+  const handleRemoveUser = async (u: AdminUserRow) => {
+    if (
+      !confirm(
+        `Permanently remove user "${u.email}" (${u.full_name}) from ${u.organization_name}?\n\nOrganization invoices, documents, bills, and API keys will be preserved.`
+      )
+    ) {
+      return;
+    }
+    try {
+      await api.delete(`/admin/users/${u.id}?confirm_delete=true`);
+      await loadAll(true);
+    } catch (err: any) {
+      alert(err.message || "Failed to remove user");
+    }
+  };
+
   const handleRevokeKey = async (k: ApiKeyRow) => {
     if (!confirm(`Revoke API key "${k.name}" (${k.key_prefix}...) for ${k.organization_name}?`)) return;
     try {
@@ -815,11 +831,18 @@ export default function SuperAdminControlCenterPage() {
                                   onClick={() => handleToggleUserActive(u)}
                                   className={`px-2.5 py-1 rounded-md border font-semibold text-[11px] ${
                                     u.is_active
-                                      ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                                      ? "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100"
                                       : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
                                   }`}
                                 >
                                   {u.is_active ? "Disable" : "Enable"}
+                                </button>
+                                <button
+                                  onClick={() => handleRemoveUser(u)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[11px]"
+                                  title="Permanently remove user login"
+                                >
+                                  <Trash2 className="h-3 w-3" /> Remove
                                 </button>
                               </>
                             )}

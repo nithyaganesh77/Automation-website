@@ -11,7 +11,9 @@ from app.database.session import get_db, check_db_health
 from app.models.all_models import (
     Organization, User, Document, Invoice, OrganizationMember,
     Subscription, AgentExecution, AuditLog, ApiKey,
-    StudentFeeAccount, AcademyPaymentReceipt, AcademyPdfBlob, OrganizationSetting
+    StudentFeeAccount, AcademyPaymentReceipt, AcademyPdfBlob, OrganizationSetting,
+    SalesDocument, BusinessExpense, AcademyIntegrationConfig, ApprovalRequest,
+    ApprovalHistory, ExportRecord, Notification, OrganizationInvitation, DataRightsRequest,
 )
 from app.api.v1.academy_integration import _is_synthetic_student
 from app.schemas.super_admin import (
@@ -672,6 +674,77 @@ def update_admin_user(
         details={"is_active": user.is_active, "role": mem.role, "is_superuser": user.is_superuser},
     )
     return _build_admin_user_detail(db, user, mem, org)
+
+
+@router.delete("/users/{user_id}")
+def delete_admin_user(
+    user_id: str,
+    confirm_delete: bool = Query(False),
+    auth_ctx: AuthenticatedContext = Depends(require_super_admin),
+    db: Session = Depends(get_db),
+):
+    """Permanently remove a user login while preserving all organization financial records, documents, and API keys."""
+    if not confirm_delete:
+        raise HTTPException(
+            status_code=400,
+            detail="Explicit confirmation required. Pass confirm_delete=true to permanently remove this user.",
+        )
+
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found.")
+
+    if user.id == auth_ctx.user.id:
+        raise HTTPException(status_code=400, detail="Cannot remove your own active Super Admin account.")
+
+    if user.is_superuser and user.is_active:
+        active_su_count = db.query(func.count(User.id)).filter(
+            User.is_superuser == True,
+            User.is_active == True,
+        ).scalar() or 0
+        if active_su_count <= 1:
+            raise HTTPException(status_code=400, detail="Cannot remove the last active Platform Super Admin account.")
+
+    mem = db.query(OrganizationMember).filter(OrganizationMember.user_id == user.id).first()
+    target_org_id = mem.organization_id if mem else auth_ctx.organization_id
+    removed_email = user.email
+    removed_name = user.full_name
+    was_su = bool(user.is_superuser)
+
+    # Preserve all organization documents, invoices, sales/expense bills, API keys, and audit logs
+    db.query(Document).filter(Document.user_id == user.id).update({"user_id": None}, synchronize_session=False)
+    db.query(SalesDocument).filter(SalesDocument.user_id == user.id).update({"user_id": None}, synchronize_session=False)
+    db.query(BusinessExpense).filter(BusinessExpense.user_id == user.id).update({"user_id": None}, synchronize_session=False)
+    db.query(ApiKey).filter(ApiKey.created_by_user_id == user.id).update({"created_by_user_id": None}, synchronize_session=False)
+    db.query(AcademyIntegrationConfig).filter(AcademyIntegrationConfig.verified_by_user_id == user.id).update(
+        {"verified_by_user_id": None}, synchronize_session=False
+    )
+    db.query(ApprovalRequest).filter(ApprovalRequest.assigned_reviewer_id == user.id).update(
+        {"assigned_reviewer_id": None}, synchronize_session=False
+    )
+    db.query(AuditLog).filter(AuditLog.user_id == user.id).update({"user_id": None}, synchronize_session=False)
+
+    # Remove user-owned memberships and dependent records cleanly on both SQLite & PostgreSQL
+    db.query(ApprovalHistory).filter(ApprovalHistory.reviewer_id == user.id).delete(synchronize_session=False)
+    db.query(ExportRecord).filter(ExportRecord.user_id == user.id).delete(synchronize_session=False)
+    db.query(Notification).filter(Notification.user_id == user.id).delete(synchronize_session=False)
+    db.query(OrganizationInvitation).filter(OrganizationInvitation.invited_by_user_id == user.id).delete(synchronize_session=False)
+    db.query(DataRightsRequest).filter(DataRightsRequest.user_id == user.id).delete(synchronize_session=False)
+    db.query(OrganizationMember).filter(OrganizationMember.user_id == user.id).delete(synchronize_session=False)
+
+    db.delete(user)
+    db.commit()
+
+    AuditService.log_event(
+        db=db,
+        organization_id=target_org_id,
+        user_id=auth_ctx.user.id,
+        action="SUPER_ADMIN_USER_DELETED",
+        entity_type="USER",
+        entity_id=user_id,
+        details={"email": removed_email, "full_name": removed_name, "was_superuser": was_su},
+    )
+    return {"status": "deleted", "id": user_id, "email": removed_email}
 
 
 @router.patch("/organization")
