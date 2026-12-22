@@ -19,7 +19,7 @@ import {
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
-import { api } from "@/lib/api-client";
+import { api, API_BASE } from "@/lib/api-client";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { DocumentSummary, DocumentListResponse } from "@/types";
 
@@ -83,6 +83,34 @@ export default function DocumentsPage() {
       fetchDocuments();
     } catch (err) {
       alert("Failed to delete document");
+    }
+  };
+
+  const handleDownloadOriginal = async (doc: DocumentSummary) => {
+    try {
+      const token = typeof window !== "undefined" ? localStorage.getItem("documind_token") : null;
+      const resp = await fetch(`${API_BASE}/documents/${doc.id}/download`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!resp.ok) {
+        let detail = `Download failed (HTTP ${resp.status})`;
+        try {
+          const j = await resp.json();
+          if (j?.detail) detail = j.detail;
+        } catch {}
+        throw new Error(detail);
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = doc.file_name || `document_${doc.id}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      alert(err.message || "Failed to download original document");
     }
   };
 
@@ -216,7 +244,7 @@ export default function DocumentsPage() {
                         <FileText className="h-4 w-4 text-blue-600 shrink-0" />
                         <div>
                           <Link
-                            href={`/documents/${doc.id}`}
+                            href={`/documents/view?id=${doc.id}`}
                             className="font-semibold text-slate-800 hover:text-blue-600 hover:underline line-clamp-1"
                           >
                             {doc.file_name}
@@ -283,21 +311,19 @@ export default function DocumentsPage() {
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
                         <Link
-                          href={`/documents/${doc.id}`}
+                          href={`/documents/view?id=${doc.id}`}
                           className="p-1.5 rounded-md text-slate-400 hover:text-blue-600 hover:bg-blue-50"
                           title="View Details"
                         >
                           <Eye className="h-4 w-4" />
                         </Link>
-                        <a
-                          href={`/api/v1/documents/${doc.id}/download`}
-                          target="_blank"
-                          rel="noreferrer"
+                        <button
+                          onClick={() => handleDownloadOriginal(doc)}
                           className="p-1.5 rounded-md text-slate-400 hover:text-slate-800 hover:bg-slate-100"
                           title="Download Original"
                         >
                           <Download className="h-4 w-4" />
-                        </a>
+                        </button>
                         <button
                           onClick={() => handleReprocess(doc.id)}
                           className="p-1.5 rounded-md text-slate-400 hover:text-amber-600 hover:bg-amber-50"

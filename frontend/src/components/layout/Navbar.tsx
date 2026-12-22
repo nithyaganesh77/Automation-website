@@ -46,6 +46,7 @@ export function Navbar({ sidebarOpen = true, onToggleSidebar }: NavbarProps) {
 
   const handleLogout = () => {
     localStorage.removeItem("documind_token");
+    localStorage.removeItem("documind_refresh_token");
     localStorage.removeItem("documind_user");
     router.push("/login");
   };

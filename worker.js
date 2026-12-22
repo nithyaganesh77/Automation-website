@@ -61,9 +61,9 @@ export default {
       return withSecurityHeaders(new Response(pageResponse.body, { status: 200, headers }));
     }
 
-    // 5. Dynamic route fallback (e.g. /documents/[id])
-    if (pathname.startsWith("/documents/")) {
-      const docDetailUrl = new URL("/server/app/documents/[id].html", url.origin);
+    // 5. Dynamic route fallback (e.g. /documents/[id] -> static /server/app/documents/view.html shell)
+    if (pathname.startsWith("/documents/") && pathname !== "/documents/view") {
+      const docDetailUrl = new URL("/server/app/documents/view.html", url.origin);
       const docResp = await env.ASSETS.fetch(docDetailUrl.toString());
       if (docResp.status === 200) {
         const headers = new Headers(docResp.headers);

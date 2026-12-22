@@ -154,7 +154,7 @@ export default function ApprovalsPage() {
                       <div className="flex items-center gap-2">
                         <FileText className="h-4 w-4 text-blue-600 shrink-0" />
                         <Link
-                          href={`/documents/${req.document_id}`}
+                          href={`/documents/view?id=${req.document_id}`}
                           className="hover:underline hover:text-blue-600 line-clamp-1"
                         >
                           {req.document?.file_name || `Doc ${req.document_id.substring(0, 8)}`}
@@ -201,7 +201,7 @@ export default function ApprovalsPage() {
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
                         <Link
-                          href={`/documents/${req.document_id}`}
+                          href={`/documents/view?id=${req.document_id}`}
                           className="p-1.5 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50"
                           title="Inspect Document"
                         >

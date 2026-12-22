@@ -26,8 +26,25 @@ export default function LoginPage() {
     try {
       const data = await api.post<AuthResponse>("/auth/login", { email, password });
       localStorage.setItem("documind_token", data.access_token);
+      if (data.refresh_token) {
+        localStorage.setItem("documind_refresh_token", data.refresh_token);
+      }
       localStorage.setItem("documind_user", JSON.stringify(data.user));
-      router.push(data.user?.is_superuser ? "/super-admin" : "/dashboard");
+
+      let destination = data.user?.is_superuser ? "/super-admin" : "/dashboard";
+      if (typeof window !== "undefined") {
+        const nextParam = new URLSearchParams(window.location.search).get("next");
+        if (
+          nextParam &&
+          nextParam.startsWith("/") &&
+          !nextParam.startsWith("//") &&
+          !nextParam.startsWith("/login") &&
+          !nextParam.startsWith("/register")
+        ) {
+          destination = nextParam;
+        }
+      }
+      router.push(destination);
     } catch (err: any) {
       setError(err.message || "Failed to log in. Please check credentials.");
     } finally {

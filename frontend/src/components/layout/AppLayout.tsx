@@ -21,7 +21,9 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     setMounted(true);
     const token = typeof window !== "undefined" ? localStorage.getItem("documind_token") : null;
     if (!token && !isPublicPage) {
-      router.push("/login");
+      const currentTarget = typeof window !== "undefined" ? window.location.pathname + window.location.search : "";
+      const nextQuery = currentTarget && currentTarget !== "/" ? `?next=${encodeURIComponent(currentTarget)}` : "";
+      router.push(`/login${nextQuery}`);
     }
 
     const saved = typeof window !== "undefined" ? localStorage.getItem("documind_sidebar_open") : null;

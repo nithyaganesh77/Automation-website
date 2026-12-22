@@ -13,7 +13,45 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+let refreshInFlight: Promise<string | null> | null = null;
+
+async function trySilentRefresh(): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+  const refreshToken = localStorage.getItem("documind_refresh_token");
+  if (!refreshToken) return null;
+
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      try {
+        const resp = await fetch(`${API_BASE}/auth/refresh`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refresh_token: refreshToken }),
+        });
+        if (!resp.ok) return null;
+        const data = await resp.json();
+        if (data?.access_token) {
+          localStorage.setItem("documind_token", data.access_token);
+          if (data.refresh_token) {
+            localStorage.setItem("documind_refresh_token", data.refresh_token);
+          }
+          if (data.user) {
+            localStorage.setItem("documind_user", JSON.stringify(data.user));
+          }
+          return data.access_token as string;
+        }
+        return null;
+      } catch {
+        return null;
+      } finally {
+        refreshInFlight = null;
+      }
+    })();
+  }
+  return refreshInFlight;
+}
+
+async function request<T>(endpoint: string, options: RequestInit = {}, isRetry = false): Promise<T> {
   const token = typeof window !== "undefined" ? localStorage.getItem("documind_token") : null;
 
   const headers: Record<string, string> = {
@@ -35,11 +73,28 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
   });
 
   if (response.status === 401 && typeof window !== "undefined") {
+    const isAuthCall =
+      endpoint.startsWith("/auth/login") ||
+      endpoint.startsWith("/auth/register") ||
+      endpoint.startsWith("/auth/refresh");
+
+    if (!isAuthCall && !isRetry) {
+      const refreshedToken = await trySilentRefresh();
+      if (refreshedToken) {
+        return request<T>(endpoint, options, true);
+      }
+    }
+
     // Session expired or invalid
-    localStorage.removeItem("documind_token");
-    localStorage.removeItem("documind_user");
-    if (!window.location.pathname.startsWith("/login") && !window.location.pathname.startsWith("/register")) {
-      window.location.href = "/login";
+    if (!isAuthCall) {
+      localStorage.removeItem("documind_token");
+      localStorage.removeItem("documind_refresh_token");
+      localStorage.removeItem("documind_user");
+      if (!window.location.pathname.startsWith("/login") && !window.location.pathname.startsWith("/register")) {
+        const currentTarget = window.location.pathname + window.location.search;
+        const nextQuery = currentTarget && currentTarget !== "/" ? `?next=${encodeURIComponent(currentTarget)}` : "";
+        window.location.href = `/login${nextQuery}`;
+      }
     }
   }
 
@@ -72,4 +127,3 @@ export const api = {
     }),
   delete: <T>(endpoint: string) => request<T>(endpoint, { method: "DELETE" }),
 };
-
