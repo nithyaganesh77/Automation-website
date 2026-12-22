@@ -11,10 +11,25 @@ import {
   Save,
   Download,
   Check,
+  X,
+  TrendingUp,
+  Receipt,
   ExternalLink,
   RefreshCw,
   RotateCcw,
 } from "lucide-react";
+
+const EXPENSE_CATEGORIES = [
+  { id: "VENDOR_BILL", label: "Vendor / Purchase Bill" },
+  { id: "OFFICE_SUPPLIES", label: "Office Supplies" },
+  { id: "UTILITIES", label: "Utilities & Internet" },
+  { id: "SOFTWARE", label: "Software / Subscriptions" },
+  { id: "TRAVEL", label: "Travel & Conveyance" },
+  { id: "RENT", label: "Rent & Lease" },
+  { id: "MARKETING", label: "Marketing & Ads" },
+  { id: "SALARY", label: "Payroll / Stipends" },
+  { id: "OTHER", label: "Other Expense" },
+];
 import { api, API_BASE } from "@/lib/api-client";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { DocumentDetail } from "@/types";
@@ -32,6 +47,12 @@ export function DocumentDetailView({ initialId }: DocumentDetailViewProps) {
   const [saving, setSaving] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [reprocessing, setReprocessing] = useState(false);
+  const [reviewAction, setReviewAction] = useState<"APPROVE" | "REJECT" | null>(null);
+  const [billType, setBillType] = useState<"SALES" | "EXPENSE" | "">("");
+  const [expenseCategory, setExpenseCategory] = useState("VENDOR_BILL");
+  const [salesPayStatus, setSalesPayStatus] = useState<"UNPAID" | "PAID">("UNPAID");
+  const [reviewComment, setReviewComment] = useState("");
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
   const [selectedPage, setSelectedPage] = useState(1);
   const [editMode, setEditMode] = useState(false);
 
@@ -159,6 +180,39 @@ export function DocumentDetailView({ initialId }: DocumentDetailViewProps) {
     }
   };
 
+  const handleReviewSubmit = async () => {
+    if (!doc || !reviewAction) return;
+    if (reviewAction === "APPROVE" && !billType) {
+      alert("Please choose whether this is a Sales Bill or an Expense Bill.");
+      return;
+    }
+    setReviewSubmitting(true);
+    try {
+      const endpoint = reviewAction === "APPROVE" ? "approve" : "reject";
+      const payload: Record<string, any> = {
+        action: reviewAction,
+        comments: reviewComment,
+      };
+      if (reviewAction === "APPROVE") {
+        payload.bill_type = billType;
+        if (billType === "EXPENSE") {
+          payload.expense_category = expenseCategory;
+        } else {
+          payload.payment_status = salesPayStatus;
+        }
+      }
+      await api.post(`/approvals/${doc.id}/${endpoint}`, payload);
+      setReviewAction(null);
+      setBillType("");
+      setReviewComment("");
+      await fetchDocument(doc.id);
+    } catch (err: any) {
+      alert(err.message || "Failed to submit approval action");
+    } finally {
+      setReviewSubmitting(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center h-96 text-slate-400 gap-3">
@@ -237,12 +291,47 @@ export function DocumentDetailView({ initialId }: DocumentDetailViewProps) {
             {downloading ? "Downloading..." : "Download Original"}
           </button>
           {doc.status === "NEEDS_REVIEW" && (
+            <>
+              <button
+                onClick={() => {
+                  setReviewAction("APPROVE");
+                  setBillType("");
+                  setExpenseCategory("VENDOR_BILL");
+                  setSalesPayStatus("UNPAID");
+                  setReviewComment("Approved following financial inspection.");
+                }}
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-500 shadow-sm"
+              >
+                <Check className="h-3.5 w-3.5" />
+                Approve
+              </button>
+              <button
+                onClick={() => {
+                  setReviewAction("REJECT");
+                  setReviewComment("");
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-500 shadow-sm"
+              >
+                <X className="h-3.5 w-3.5" />
+                Reject
+              </button>
+            </>
+          )}
+          {doc.status === "APPROVED" && (
             <Link
-              href="/approvals"
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-500 shadow-sm"
+              href={
+                doc.document_type.toLowerCase() === "sales invoice"
+                  ? "/billing?tab=TAX_INVOICE"
+                  : "/billing?tab=EXPENSE_BILLS"
+              }
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold hover:bg-emerald-100"
             >
-              <Check className="h-3.5 w-3.5" />
-              Approve / Reject in Queue
+              <ExternalLink className="h-3.5 w-3.5" />
+              {doc.document_type.toLowerCase() === "sales invoice"
+                ? "View in Sales Bills"
+                : doc.document_type.toLowerCase() === "expense bill"
+                ? "View in Expense Bills"
+                : "View in Billing"}
             </Link>
           )}
         </div>
@@ -795,6 +884,160 @@ export function DocumentDetailView({ initialId }: DocumentDetailViewProps) {
           </div>
         </div>
       </div>
+
+      {/* Approve (Sales vs Expense) / Reject Modal */}
+      {reviewAction && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 text-left shadow-2xl border border-slate-200">
+            <h2 className="text-base font-bold text-navy-900">
+              {reviewAction === "APPROVE" ? "Approve & Classify Bill" : "Reject Document"}
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              Document: <span className="font-semibold text-slate-800">{doc.file_name}</span>
+              {doc.invoice?.grand_total ? (
+                <span className="ml-2 font-mono font-bold text-navy-900">
+                  ({formatCurrency(doc.invoice.grand_total)})
+                </span>
+              ) : null}
+            </p>
+
+            {reviewAction === "APPROVE" && (
+              <div className="mt-4 space-y-3">
+                <p className="text-xs font-semibold text-slate-700">
+                  Is this a Sales Bill or an Expense Bill? <span className="text-rose-600">*</span>
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setBillType("SALES")}
+                    className={`p-3.5 rounded-xl border-2 text-left transition-all ${
+                      billType === "SALES"
+                        ? "border-emerald-500 bg-emerald-50 shadow-sm"
+                        : "border-slate-200 hover:border-emerald-300 bg-white"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <TrendingUp className={`h-4 w-4 ${billType === "SALES" ? "text-emerald-600" : "text-slate-400"}`} />
+                      <span className="text-xs font-bold text-navy-900">Sales Bill</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-1 leading-snug">
+                      Revenue / customer invoice. Posts to <strong>Billing → Sales Bills</strong> &amp; Dashboard Sales.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setBillType("EXPENSE")}
+                    className={`p-3.5 rounded-xl border-2 text-left transition-all ${
+                      billType === "EXPENSE"
+                        ? "border-indigo-500 bg-indigo-50 shadow-sm"
+                        : "border-slate-200 hover:border-indigo-300 bg-white"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <Receipt className={`h-4 w-4 ${billType === "EXPENSE" ? "text-indigo-600" : "text-slate-400"}`} />
+                      <span className="text-xs font-bold text-navy-900">Expense Bill</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-1 leading-snug">
+                      Purchase / vendor bill. Posts to <strong>Billing → Expense Bills</strong>, Vendor Spend &amp; Reports.
+                    </p>
+                  </button>
+                </div>
+
+                {billType === "EXPENSE" && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Expense Category
+                    </label>
+                    <select
+                      value={expenseCategory}
+                      onChange={(e) => setExpenseCategory(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-indigo-500"
+                    >
+                      {EXPENSE_CATEGORIES.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {billType === "SALES" && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Payment Status
+                    </label>
+                    <div className="flex gap-2">
+                      {(["UNPAID", "PAID"] as const).map((ps) => (
+                        <button
+                          key={ps}
+                          type="button"
+                          onClick={() => setSalesPayStatus(ps)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                            salesPayStatus === ps
+                              ? "bg-emerald-600 text-white border-emerald-600"
+                              : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                          }`}
+                        >
+                          {ps === "PAID" ? "Already Paid" : "Unpaid / Receivable"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="mt-4">
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Reviewer Comments (Logged to Audit History)
+              </label>
+              <textarea
+                required={reviewAction === "REJECT"}
+                placeholder={reviewAction === "REJECT" ? "State exact reason for rejection..." : "Add reviewer notes..."}
+                value={reviewComment}
+                onChange={(e) => setReviewComment(e.target.value)}
+                rows={2}
+                className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs text-slate-800 focus:outline-none focus:border-blue-500"
+              />
+            </div>
+
+            <div className="mt-6 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setReviewAction(null);
+                  setBillType("");
+                }}
+                className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={
+                  reviewSubmitting ||
+                  (reviewAction === "REJECT" && !reviewComment.trim()) ||
+                  (reviewAction === "APPROVE" && !billType)
+                }
+                onClick={handleReviewSubmit}
+                className={`px-4 py-2 rounded-lg text-xs font-semibold text-white shadow-sm disabled:opacity-50 ${
+                  reviewAction === "APPROVE" ? "bg-emerald-600 hover:bg-emerald-500" : "bg-rose-600 hover:bg-rose-500"
+                }`}
+              >
+                {reviewSubmitting
+                  ? "Submitting..."
+                  : reviewAction === "APPROVE"
+                  ? billType
+                    ? `Confirm as ${billType === "SALES" ? "Sales Bill" : "Expense Bill"}`
+                    : "Select Sales or Expense Bill"
+                  : "Confirm Rejection"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

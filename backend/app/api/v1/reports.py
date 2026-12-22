@@ -9,7 +9,7 @@ from sqlalchemy import func, desc
 from app.database.session import get_db
 from app.models.all_models import (
     Document, Invoice, DuplicateMatch, ValidationResult, Supplier, ExportRecord, AuditLog, RevokedToken,
-    SalesDocument, AcademyPaymentReceipt, StudentFeeAccount
+    SalesDocument, BusinessExpense, AcademyPaymentReceipt, StudentFeeAccount
 )
 from app.api.v1.academy_integration import _is_synthetic_student
 from app.schemas.report import (
@@ -131,15 +131,38 @@ def get_expense_report(
     auth_ctx: AuthenticatedContext = Depends(get_current_user_context),
     db: Session = Depends(get_db)
 ):
-    invoices = db.query(Invoice).filter(Invoice.organization_id == auth_ctx.organization_id).all()
+    org_id = auth_ctx.organization_id
+    doc_types = {
+        d_id: d_type
+        for d_id, d_type in db.query(Document.id, Document.document_type).filter(Document.organization_id == org_id).all()
+    }
+    invoices = db.query(Invoice).filter(Invoice.organization_id == org_id).all()
     grouped: Dict[str, Dict[str, Any]] = {}
     for inv in invoices:
+        # Do not count Sales Invoices as expenses
+        if (doc_types.get(inv.document_id) or "").lower() == "sales invoice":
+            continue
         try:
             m = str(inv.invoice_date)[:7]  # YYYY-MM
             if m not in grouped:
                 grouped[m] = {"month": m, "total_amount": Decimal("0.00"), "tax_amount": Decimal("0.00"), "count": 0}
             grouped[m]["total_amount"] += inv.grand_total
             grouped[m]["tax_amount"] += inv.total_tax
+            grouped[m]["count"] += 1
+        except Exception:
+            pass
+
+    # Include manually entered BusinessExpense rows (skip [DOC:...] rows already represented by Invoice)
+    expenses = db.query(BusinessExpense).filter(BusinessExpense.organization_id == org_id).all()
+    for exp in expenses:
+        if exp.notes and "[DOC:" in exp.notes:
+            continue
+        try:
+            m = str(exp.expense_date)[:7]
+            if m not in grouped:
+                grouped[m] = {"month": m, "total_amount": Decimal("0.00"), "tax_amount": Decimal("0.00"), "count": 0}
+            grouped[m]["total_amount"] += exp.total_amount
+            grouped[m]["tax_amount"] += exp.gst_amount
             grouped[m]["count"] += 1
         except Exception:
             pass
@@ -187,15 +210,27 @@ def create_export(
     # Fetch data according to export_type
     records_to_export = []
     if req.export_type in ["INVOICES", "EXPENSES"]:
+        doc_types = {
+            d_id: d_type
+            for d_id, d_type in db.query(Document.id, Document.document_type).filter(Document.organization_id == org_id).all()
+        }
         invoices = db.query(Invoice).filter(Invoice.organization_id == org_id).all()
         for inv in invoices:
+            dtype = doc_types.get(inv.document_id) or "UPLOADED_INVOICE"
+            if req.export_type == "EXPENSES" and dtype.lower() == "sales invoice":
+                continue
+            source_label = (
+                "SALES_BILL" if dtype.lower() == "sales invoice"
+                else "EXPENSE_BILL" if dtype.lower() in {"expense bill", "purchase invoice"}
+                else "UPLOADED_INVOICE"
+            )
             records_to_export.append({
                 "document_number": inv.invoice_number,
-                "source_type": "UPLOADED_INVOICE",
+                "source_type": source_label,
                 "date": inv.invoice_date,
                 "due_date": inv.due_date or "",
-                "party_or_student_name": inv.supplier_name_raw or inv.customer_name_raw or "",
-                "reference_or_gstin": inv.supplier_gstin_raw or "",
+                "party_or_student_name": (inv.customer_name_raw if source_label == "SALES_BILL" else inv.supplier_name_raw) or inv.supplier_name_raw or inv.customer_name_raw or "",
+                "reference_or_gstin": (inv.customer_gstin_raw if source_label == "SALES_BILL" else inv.supplier_gstin_raw) or "",
                 "currency": inv.currency,
                 "taxable_amount": float(inv.taxable_amount),
                 "cgst": float(inv.cgst),
@@ -209,6 +244,8 @@ def create_export(
 
         sales_docs = db.query(SalesDocument).filter(SalesDocument.organization_id == org_id).order_by(desc(SalesDocument.created_at)).all()
         for sd in sales_docs:
+            if sd.notes and "[DOC:" in sd.notes:
+                continue  # Already included from approved Invoice above
             records_to_export.append({
                 "document_number": sd.document_number,
                 "source_type": sd.document_type,
@@ -225,6 +262,28 @@ def create_export(
                 "amount": float(sd.grand_total),
                 "remaining_balance": max(0.0, float(sd.grand_total) - float(sd.amount_paid)),
                 "status": sd.payment_status,
+            })
+
+        manual_expenses = db.query(BusinessExpense).filter(BusinessExpense.organization_id == org_id).order_by(desc(BusinessExpense.created_at)).all()
+        for exp in manual_expenses:
+            if exp.notes and "[DOC:" in exp.notes:
+                continue  # Already included from approved Invoice above
+            records_to_export.append({
+                "document_number": exp.reference_no or exp.title[:40],
+                "source_type": f"EXPENSE_{exp.category}",
+                "date": exp.expense_date,
+                "due_date": "",
+                "party_or_student_name": exp.vendor_name or exp.title,
+                "reference_or_gstin": exp.vendor_gstin or "",
+                "currency": "INR",
+                "taxable_amount": float(exp.amount),
+                "cgst": 0.0,
+                "sgst": 0.0,
+                "igst": 0.0,
+                "total_tax": float(exp.gst_amount),
+                "amount": float(exp.total_amount),
+                "remaining_balance": 0.0,
+                "status": "RECORDED",
             })
 
         live_receipts = (

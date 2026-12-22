@@ -199,6 +199,7 @@ export interface ApprovalRequest {
     reviewer_name?: string;
     action: string;
     comments?: string;
+    field_changes?: Record<string, any>;
     created_at: string;
   }>;
 }

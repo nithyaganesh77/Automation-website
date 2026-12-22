@@ -35,6 +35,9 @@ class ApprovalRequestOut(BaseModel):
 
 class ApprovalActionRequest(BaseModel):
     action: Optional[str] = "APPROVE"  # APPROVE, REJECT, REPROCESS
+    bill_type: Optional[str] = None  # SALES or EXPENSE (optional for backward compat)
+    expense_category: Optional[str] = None  # e.g. VENDOR_BILL, OFFICE_SUPPLIES, UTILITIES
+    payment_status: Optional[str] = None  # UNPAID or PAID (for SALES bills)
     comments: Optional[str] = None
     notes: Optional[str] = None
     reason: Optional[str] = None

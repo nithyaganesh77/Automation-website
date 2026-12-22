@@ -20,12 +20,13 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { formatCurrency } from "@/lib/utils";
-import { SalesDocument, Party, InventoryItem } from "@/types";
+import { SalesDocument, Party, InventoryItem, BusinessExpense } from "@/types";
 
 const DOC_TYPES = [
   { id: "ALL", label: "All Documents" },
+  { id: "TAX_INVOICE", label: "Sales / GST Tax Invoice" },
+  { id: "EXPENSE_BILLS", label: "Expense Bills" },
   { id: "PAYMENT_ACKNOWLEDGEMENT", label: "Fee Payments / Acknowledgements" },
-  { id: "TAX_INVOICE", label: "GST Tax Invoice" },
   { id: "QUOTATION", label: "Quotation / Estimate" },
   { id: "PROFORMA_INVOICE", label: "Proforma Invoice" },
   { id: "DELIVERY_CHALLAN", label: "Delivery Challan" },
@@ -48,6 +49,7 @@ interface DraftItem {
 
 export default function BillingPage() {
   const [docs, setDocs] = useState<SalesDocument[]>([]);
+  const [expenses, setExpenses] = useState<BusinessExpense[]>([]);
   const [academyDash, setAcademyDash] = useState<any>(null);
   const [parties, setParties] = useState<Party[]>([]);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
@@ -95,10 +97,13 @@ export default function BillingPage() {
         qs.set("document_type", activeType);
       }
       if (search) qs.set("search", search);
-      const [docsData, acadData, partiesData, invData] = await Promise.all([
-        activeType === "PAYMENT_ACKNOWLEDGEMENT"
+      const [docsData, expData, acadData, partiesData, invData] = await Promise.all([
+        activeType === "PAYMENT_ACKNOWLEDGEMENT" || activeType === "EXPENSE_BILLS"
           ? Promise.resolve([] as SalesDocument[])
           : api.get<SalesDocument[]>(`/billing${qs.toString() ? `?${qs.toString()}` : ""}`),
+        activeType === "ALL" || activeType === "EXPENSE_BILLS"
+          ? api.get<BusinessExpense[]>(`/expenses${search ? `?search=${encodeURIComponent(search)}` : ""}`).catch(() => [] as BusinessExpense[])
+          : Promise.resolve([] as BusinessExpense[]),
         activeType === "ALL" || activeType === "PAYMENT_ACKNOWLEDGEMENT"
           ? api.get<any>("/integrations/academy/dashboard?mock_mode=false").catch(() => null)
           : Promise.resolve(null),
@@ -106,6 +111,7 @@ export default function BillingPage() {
         api.get<InventoryItem[]>("/inventory"),
       ]);
       setDocs(docsData);
+      setExpenses(expData || []);
       setAcademyDash(acadData);
       setParties(partiesData);
       setInventory(invData);
@@ -121,8 +127,15 @@ export default function BillingPage() {
   }, [activeType, search]);
 
   useEffect(() => {
-    if (typeof window !== "undefined" && window.location.search.includes("new=true")) {
-      setCreateOpen(true);
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("new") === "true") {
+        setCreateOpen(true);
+      }
+      const tabParam = params.get("tab");
+      if (tabParam && DOC_TYPES.some((t) => t.id === tabParam)) {
+        setActiveType(tabParam);
+      }
     }
   }, []);
 
@@ -314,6 +327,16 @@ export default function BillingPage() {
     }
   };
 
+  const handleDeleteExpense = async (id: string) => {
+    if (!confirm("Delete this expense bill permanently?")) return;
+    try {
+      await api.delete(`/expenses/${id}`);
+      await fetchAll();
+    } catch (err: any) {
+      alert(err.message || "Delete failed");
+    }
+  };
+
   const feeReceipts = (
     activeType === "ALL" || activeType === "PAYMENT_ACKNOWLEDGEMENT"
       ? academyDash?.recent_receipts || []
@@ -372,13 +395,14 @@ export default function BillingPage() {
     docs
       .filter((d) => d.document_type === "TAX_INVOICE" || d.document_type === "BILL_OF_SUPPLY")
       .reduce((s, d) => s + Number(d.grand_total), 0) + feeCollected;
+  const totalExpenses = expenses.reduce((s, e) => s + Number(e.total_amount || 0), 0);
   const totalGstCollected =
     docs
       .filter((d) => d.document_type === "TAX_INVOICE")
       .reduce((s, d) => s + Number(d.total_tax), 0) + feeGst;
   const totalUnpaid =
     docs
-      .filter((d) => d.document_type === "TAX_INVOICE" && d.payment_status !== "PAID")
+      .filter((d) => (d.document_type === "TAX_INVOICE" || d.document_type === "BILL_OF_SUPPLY") && d.payment_status !== "PAID")
       .reduce((s, d) => s + (Number(d.grand_total) - Number(d.amount_paid)), 0) + feePending;
 
   return (
@@ -386,9 +410,9 @@ export default function BillingPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/80 pb-5">
         <div>
-          <h1 className="text-2xl font-bold text-navy-900 tracking-tight">GST Billing, Quotations & E-Way Bills</h1>
+          <h1 className="text-2xl font-bold text-navy-900 tracking-tight">Sales, Expense Bills &amp; Billing</h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Create GST Tax Invoices, Quotations, Proforma Bills, Delivery Challans, E-Way Bills & E-Invoices in seconds.
+            Track approved Sales Bills, Expense Bills, Quotations, GST Tax Invoices, E-Way Bills &amp; E-Invoices in one place.
           </p>
         </div>
         <button
@@ -401,14 +425,23 @@ export default function BillingPage() {
       </div>
 
       {/* KPI Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="p-5 bg-white rounded-2xl border border-slate-200/90 shadow-sm card-interactive flex items-center justify-between">
           <div>
             <p className="text-xs font-semibold text-slate-500 uppercase">Total Sales Billed</p>
-            <p className="text-2xl font-bold text-navy-900 mt-1">{formatCurrency(totalSales)}</p>
+            <p className="text-2xl font-bold text-emerald-700 mt-1">{formatCurrency(totalSales)}</p>
           </div>
           <div className="p-3 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100">
             <IndianRupee className="h-5 w-5" />
+          </div>
+        </div>
+        <div className="p-5 bg-white rounded-2xl border border-slate-200/90 shadow-sm card-interactive flex items-center justify-between">
+          <div>
+            <p className="text-xs font-semibold text-slate-500 uppercase">Total Expense Bills</p>
+            <p className="text-2xl font-bold text-indigo-700 mt-1">{formatCurrency(totalExpenses)}</p>
+          </div>
+          <div className="p-3 rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-100">
+            <FileText className="h-5 w-5" />
           </div>
         </div>
         <div className="p-5 bg-white rounded-2xl border border-slate-200/90 shadow-sm card-interactive flex items-center justify-between">
@@ -484,16 +517,58 @@ export default function BillingPage() {
                     Loading billing documents...
                   </td>
                 </tr>
-              ) : docs.length === 0 && feeReceipts.length === 0 ? (
+              ) : docs.length === 0 && expenses.length === 0 && feeReceipts.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-14 text-center text-slate-400">
                     <Receipt className="h-8 w-8 mx-auto text-slate-300 mb-2" />
-                    <p className="font-semibold text-slate-600">No billing or fee documents yet</p>
-                    <p className="text-xs mt-1">Click &quot;Create New Bill / Quote&quot; to make a GST Invoice or Quotation.</p>
+                    <p className="font-semibold text-slate-600">No billing, expense, or fee documents yet</p>
+                    <p className="text-xs mt-1">Approve an uploaded bill or click &quot;Create New Bill / Quote&quot; to get started.</p>
                   </td>
                 </tr>
               ) : (
                 <>
+                  {expenses.map((exp) => (
+                    <tr key={`exp-${exp.id}`} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="py-3.5 px-4">
+                        <p className="font-bold text-navy-900">{exp.reference_no || exp.title}</p>
+                        <span className="inline-block mt-0.5 px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
+                          EXPENSE · {exp.category.replace(/_/g, " ")}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <p className="font-semibold text-slate-900">{exp.vendor_name || exp.title}</p>
+                        <p className="text-[11px] text-slate-500 font-mono">{exp.vendor_gstin || "Purchase / Expense"}</p>
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-600">{exp.expense_date}</td>
+                      <td className="py-3.5 px-4">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">
+                          {exp.is_gst_eligible ? "ITC Eligible (GST)" : "Non-GST Expense"}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-right font-mono font-bold text-indigo-900">
+                        {formatCurrency(exp.total_amount)}
+                        <span className="block text-[10px] text-slate-400 font-normal">
+                          GST: {formatCurrency(exp.gst_amount)}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-center">
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800">
+                          EXPENSE
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            onClick={() => handleDeleteExpense(exp.id)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                            title="Delete Expense Bill"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
                   {feeReceipts.map((r: any) => {
                     const isFeePaid = Number(r.remaining_balance_snapshot) <= 0;
                     const gstAmt = r.is_gst_applicable
@@ -704,7 +779,7 @@ export default function BillingPage() {
                     onChange={(e) => setDocType(e.target.value)}
                     className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs font-semibold text-navy-900 bg-slate-50"
                   >
-                    {DOC_TYPES.filter((t) => t.id !== "ALL").map((t) => (
+                    {DOC_TYPES.filter((t) => t.id !== "ALL" && t.id !== "EXPENSE_BILLS" && t.id !== "PAYMENT_ACKNOWLEDGEMENT").map((t) => (
                       <option key={t.id} value={t.id}>{t.label}</option>
                     ))}
                   </select>
