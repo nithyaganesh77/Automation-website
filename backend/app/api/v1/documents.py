@@ -5,7 +5,10 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, desc
 from app.database.session import get_db
-from app.models.all_models import Document, Invoice, ValidationResult, AgentExecution
+from app.models.all_models import (
+    Document, DocumentPage, ExtractedField, Invoice, ValidationResult,
+    DuplicateMatch, AnomalyFinding, AgentExecution
+)
 from app.schemas.document import DocumentOut, DocumentDetailOut, DocumentListResponse
 from app.api.deps import AuthenticatedContext, get_current_user_context
 from app.services.storage import StorageService
@@ -294,6 +297,23 @@ def reprocess_document(
 
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
+
+    if not doc.file_path or not os.path.exists(doc.file_path):
+        raise HTTPException(
+            status_code=404,
+            detail="Original uploaded file is no longer available on server disk. Please re-upload the PDF.",
+        )
+
+    # Clear previous extraction outputs so reprocessing starts cleanly
+    db.query(DocumentPage).filter(DocumentPage.document_id == doc.id).delete()
+    db.query(ExtractedField).filter(ExtractedField.document_id == doc.id).delete()
+    db.query(ValidationResult).filter(ValidationResult.document_id == doc.id).delete()
+    db.query(DuplicateMatch).filter(DuplicateMatch.document_id == doc.id).delete()
+    db.query(AnomalyFinding).filter(AnomalyFinding.document_id == doc.id).delete()
+    db.query(AgentExecution).filter(AgentExecution.document_id == doc.id).delete()
+    old_inv = db.query(Invoice).filter(Invoice.document_id == doc.id).first()
+    if old_inv:
+        db.delete(old_inv)
 
     doc.status = "PROCESSING"
     doc.error_message = None

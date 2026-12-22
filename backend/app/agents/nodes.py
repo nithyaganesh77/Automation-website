@@ -85,7 +85,15 @@ def ocr_agent_node(state: DocuMindState) -> Dict[str, Any]:
     doc_id = state["document_id"]
     db = SessionLocal()
     try:
-        parsed_pages = DocumentParserService.parse_document(state["file_path"], state["mime_type"])
+        org_id = state.get("organization_id")
+        tenant_privacy = False
+        if org_id:
+            setting = db.query(OrganizationSetting).filter(OrganizationSetting.organization_id == org_id).first()
+            if setting and (setting.tenant_disable_external_ai or setting.consent_withdrawn):
+                tenant_privacy = True
+        parsed_pages = DocumentParserService.parse_document(
+            state["file_path"], state["mime_type"], tenant_privacy_mode=tenant_privacy
+        )
         
         # Persist pages to DB
         pages_data = []
@@ -115,7 +123,7 @@ def ocr_agent_node(state: DocuMindState) -> Dict[str, Any]:
         record_agent_execution(
             db, doc_id, "OCR Agent", "COMPLETED", latency,
             input_payload={"file_path": state["file_path"], "mime_type": state["mime_type"]},
-            output_payload={"page_count": len(pages_data), "total_text_length": len(full_text)}
+            output_payload={"page_count": len(pages_data), "total_text_length": len(full_text), "engines": sorted({p["engine"] for p in pages_data})}
         )
 
         return {
@@ -194,7 +202,7 @@ def extraction_agent_node(state: DocuMindState) -> Dict[str, Any]:
         conf_scores = extracted_data.get("confidence_scores", {})
         for field_name, val in extracted_data.items():
             if field_name not in ["line_items", "confidence_scores"]:
-                conf = conf_scores.get(field_name, 0.90)
+                conf = conf_scores.get(field_name, 0.90 if val is not None else 0.0)
                 db_field = ExtractedField(
                     document_id=doc_id,
                     field_name=field_name,

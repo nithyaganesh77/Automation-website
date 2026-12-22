@@ -13,6 +13,7 @@ import {
   Check,
   ExternalLink,
   RefreshCw,
+  RotateCcw,
 } from "lucide-react";
 import { api, API_BASE } from "@/lib/api-client";
 import { formatCurrency, formatDate } from "@/lib/utils";
@@ -30,6 +31,7 @@ export function DocumentDetailView({ initialId }: DocumentDetailViewProps) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [reprocessing, setReprocessing] = useState(false);
   const [selectedPage, setSelectedPage] = useState(1);
   const [editMode, setEditMode] = useState(false);
 
@@ -144,6 +146,19 @@ export function DocumentDetailView({ initialId }: DocumentDetailViewProps) {
     }
   };
 
+  const handleReprocess = async () => {
+    if (!doc) return;
+    setReprocessing(true);
+    try {
+      await api.post(`/documents/${doc.id}/reprocess`, {});
+      await fetchDocument(doc.id);
+    } catch (err: any) {
+      alert(err.message || "Failed to reprocess document");
+    } finally {
+      setReprocessing(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center h-96 text-slate-400 gap-3">
@@ -204,6 +219,15 @@ export function DocumentDetailView({ initialId }: DocumentDetailViewProps) {
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            onClick={handleReprocess}
+            disabled={reprocessing}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 shadow-sm disabled:opacity-50"
+            title="Re-run OCR & AI extraction"
+          >
+            <RotateCcw className={`h-3.5 w-3.5 ${reprocessing ? "animate-spin" : ""}`} />
+            {reprocessing ? "Reprocessing..." : "Reprocess"}
+          </button>
           <button
             onClick={handleDownloadOriginal}
             disabled={downloading}
