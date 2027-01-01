@@ -2,6 +2,9 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "documind",
   "main": "worker.js",
+  "build": {
+    "command": "node scripts/prepare_site.mjs"
+  },
   "compatibility_date": "2026-11-21",
   "compatibility_flags": [
     "nodejs_compat"
@@ -10,7 +13,7 @@
     "NEXT_PUBLIC_API_URL": "https://automation-website-pyp9.onrender.com"
   },
   "assets": {
-    "directory": "./frontend/.next",
+    "directory": "./frontend/.site",
     "binding": "ASSETS"
   }
 }

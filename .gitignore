@@ -45,6 +45,7 @@ storage/*.xlsx
 # Next.js / Node
 node_modules/
 .next/
+.site/
 out/
 .wrangler/
 npm-debug.log*
